@@ -1,0 +1,6 @@
+# clangd config for Peregrine.
+# `build/` is the native desktop build DB (cmake -B build -G Ninja; host /usr/bin/c++),
+# the right one for day-to-day editing of port/ and fvw_core/.
+# For iOS work, switch CompilationDatabase to build-ios or build-ios-sim.
+CompileFlags:
+  CompilationDatabase: build
