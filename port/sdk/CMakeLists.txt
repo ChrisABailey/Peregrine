@@ -32,6 +32,12 @@ if(APPLE)
 else()
   target_link_options(peregrine_core PRIVATE "LINKER:--whole-archive" ${_whole} "LINKER:--no-whole-archive")
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # ELF has one symbol namespace per process: exported, these would interpose the
+  # system libpng16, zlib, expat and libtiff that GTK loads (libpng 1.2 crashes it).
+  target_link_options(peregrine_core PRIVATE
+    "LINKER:--exclude-libs,libfv_png.a:libz.a:libexpat.a:libtiff.a")
+endif()
 add_dependencies(peregrine_core ${PEREGRINE_CORE_STATIC_LIBS})
 # The normal link brings the closure's system libraries and frameworks; its
 # archives add nothing after the whole-archive pass above.
