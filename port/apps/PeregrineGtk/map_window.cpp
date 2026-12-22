@@ -5,6 +5,9 @@
 
 #include "map_window.h"
 
+#include "app_paths.h"
+#include "package_icon.h"
+
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -92,6 +95,12 @@ MapWindow::MapWindow()
   const std::string settings_error = host_->LoadSettings(std::string());
   const std::string log_error = host_->StartLog(std::string(), kAppVersion);
   if (!log_error.empty()) std::cerr << "Peregrine: no log file: " << log_error << "\n";
+  // Overlay packages: those shipped with the app, then the user's. The version
+  // is left out, which skips each package's minimum-version check.
+  host_->LoadPackages(SystemPackagesDirectory(), std::string(), std::string());
+  // The user's tools.json: tools added to or hidden from the Tools menu.
+  const std::string tools_error = host_->LoadToolConfig(std::string());
+  if (!tools_error.empty()) std::cerr << "Peregrine: " << tools_error << "\n";
   InstallCss();
   set_title("Peregrine");
   set_default_size(1100, 750);
@@ -239,6 +248,8 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
     ShowPanel(new_layer_, [this] { return std::make_unique<NewLayerWindow>(*host_, *this); });
   if (t.properties_requested && host_->TakeLayerPropertiesRequest())
     ShowPanel(properties_, [this] { return std::make_unique<PropertiesWindow>(*host_, *this); });
+  if (t.overlay_manager_requested && host_->TakeOverlayManagerRequest())
+    PresentNotice("The Overlay Manager window is not available on Linux yet.");
   if (t.features_changed) FeaturesDidChange();
   if (t.new_frame || t.redraw || t.status_changed || t.catalog_changed || t.job_changed)
     menus_.Refresh();
@@ -370,7 +381,6 @@ void MapWindow::RebuildToolbar() {
   if (menus_.toolbar() == toolbar_items_ && toolbar_.get_first_child() != nullptr) return;
   toolbar_items_ = menus_.toolbar();
   while (Gtk::Widget* child = toolbar_.get_first_child()) toolbar_.remove(*child);
-  auto theme = Gtk::IconTheme::get_for_display(get_display());
   for (const ToolbarItem& item : toolbar_items_) {
     if (item.command.empty()) {
       auto* gap = Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL);
@@ -380,9 +390,12 @@ void MapWindow::RebuildToolbar() {
     }
     Gtk::Button* button = item.checkable ? Gtk::make_managed<Gtk::ToggleButton>()
                                          : Gtk::make_managed<Gtk::Button>();
-    const std::string icon = IconNameFor(item.icon);
-    if (!icon.empty() && theme->has_icon(icon)) button->set_icon_name(icon);
-    else button->set_label(item.label);
+    if (Gtk::Widget* icon = MakeIcon(item.icon)) {
+      button->set_child(*icon);
+      button->add_css_class("image-button");
+    } else {
+      button->set_label(item.label);
+    }
     button->set_tooltip_text(item.label);
     button->set_action_name(item.action);
     button->set_focus_on_click(false);

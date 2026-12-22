@@ -20,6 +20,8 @@ layers panel, the feature-layer dialogs and the route profile.
 | `map_window.{h,cpp}` | `MapWindowController.swift` |
 | `map_canvas.{h,cpp}` | `MapCanvasView.swift` |
 | `main_menu.{h,cpp}` | `MainMenu.swift`, `Toolbar.swift` |
+| `package_icon.{h,cpp}` | `Toolbar.swift` (`fileImage`) |
+| `app_paths.{h,cpp}` | the bundle's resource paths |
 | `dialogs.{h,cpp}` | `Dialogs.swift` |
 | `data_sources_window.{h,cpp}` | `DataSourcesWindow.swift` |
 | `options_window.{h,cpp}` | `OptionsWindow.swift` |
@@ -79,8 +81,9 @@ Layer Fields) and adds the Feature Layer menu.
 |---|---|
 | `peregrine_gtk_test` (gtest) | every command in DeskKit's menu bar has one menu item and one action; shortcuts map to GTK accelerators, and a bare key (an arrow) is not one; actions follow the commands' enabled and checked state; the menus rebuild when a catalog with data opens; every icon the macOS toolbar draws has a symbolic icon; GDK keys map to the core's key codes; the frame placement is a transform every GSK renderer draws |
 | `peregrine_gtk.dialogs` (gtest under its own Xvfb) | a choice dialog returns its button from a nested main loop, and closing it is the cancel; the save prompt's buttons map to the host's answers; a file request's filters reach the file dialog; Map Data Sources on `testdata/` creates the catalog, lists the folder, generates coverage behind the progress dialog and draws. On the rivers sample: the title names the file; the layers panel lists the stack and hides a layer; the Sources view groups a layer under its file, collapses, hides a source and opens the layer's Properties from its menu; the table filters, selects and opens the form, which refuses a bad value and applies a good one; Properties opens at Symbology for Layer Style…, classifies graduated, sets a label on the Labels tab and applies; at Fields for Layer Fields…, adds a field and asks before dropping one; the General tab refuses a scale range that never draws, then renames the layer and sets its range; the Display tab sets opacity and a hyperlink field and the Selection tab refuses a bad width, then applies its own colour; the Definition Query tab builds a clause, verifies it, and splits a typed expression into clauses; Style This Feature… takes the style tabs away and Layer Style… takes them back; Go To / Find lists results under group headings, steps the selection over a heading and goes to a coordinate on Enter; New Layer creates and opens a GeoPackage; the options window marks its model dirty and discards it on close; the profile window shows its message without a route; every mapped icon is in the icon theme |
+| `peregrine_gtk.dialogs`, `PackagesTest` | the shipped packages load; the C example's SVG art is on its toolbar buttons and layer row; Return finishes and Escape cancels a path in the Python example (skipped without the Python bridge); art that does not read falls back to the label |
 | `peregrine_gtk.shot_empty_catalog` | `--shot` writes a PNG and the status line reports the empty catalog |
-| `peregrine_gtk.shot_testdata` | a catalog built from `testdata/` opens at `--center` on the orthophoto, the status line names it, GEOTRANS finds its datum tables, and the PNG holds the picture |
+| `peregrine_gtk.shot_testdata` | a catalog built from `testdata/` opens at `--center` on the orthophoto, the status line names it, GEOTRANS finds its datum tables, and the PNG holds the picture; `--run overlay.toggle.peregrine.osm.overlay` draws over it |
 | `peregrine_gtk.installed_shot` | the same, from a copy installed into a scratch prefix with `MSPCCS_DATA` unset: the installed app finds the datum tables installed beside it |
 
 The screenshot tests run under `xvfb-run` with GSK's cairo renderer, the
@@ -94,6 +97,8 @@ app and what it reads at run time:
 | Path under the prefix | Contents |
 |---|---|
 | `bin/peregrine-gtk` | the app |
+| `lib/peregrine/libperegrine_core.so.0` | the shared core the app and native packages link (the platform's library directory) |
+| `share/peregrine/packages/` | the shipped overlay packages that were built |
 | `share/applications/`, `share/icons/hicolor/scalable/apps/`, `share/metainfo/` | the launcher entry, icon and AppStream metadata (`data/`) |
 | `share/peregrine/geotrans/` | the GEOTRANS datum tables (`fvw_core/PdfLib/sdk/lib`) |
 | `share/peregrine/osm-styles/` | the OpenStreetMap style sheets (`port/Osm/styles`), for the `osm.style` option |
@@ -153,6 +158,23 @@ the workspace history); unlike the macOS app there is no Window menu, and Quit
 stays in the File menu, as in GNOME applications with a menu bar. Help ▸ Show Log,
 which the macOS shell also adds itself, opens the application log in the
 default viewer.
+
+## Packages
+
+At launch the app loads overlay packages (`port/sdk/PACKAGING.md`): the shipped
+ones from `share/peregrine/packages`, or `build/packages` in the tree, then the
+user's from `$XDG_DATA_HOME/peregrine/packages` (`~/.local/share` by default),
+then the user's `tools.json`. `peregrine.osm` is always built; `peregrine.ais`
+and `peregrine.web` need libcurl's headers. There is no Overlay Manager window
+yet, so a package is installed by unpacking its `.pgpkg` (a zip) into the user
+directory. Python packages need `libperegrine_python.so`, which the build tree
+has when Python was found; it is not installed or in the `.deb`, where they are
+listed as unavailable.
+
+A package's icon is an absolute path rather than a name. `PackageIcon` draws
+SVG as a mask in the widget's text colour, so it follows light and dark, and
+PNG in its own colours. A PDF, or a file that does not read, leaves the button
+with its label.
 
 ## Dialogs
 
@@ -271,9 +293,9 @@ from `fv::desk::DefaultUserSettingsPath()`).
 
 - The frame is premultiplied RGBA8 and goes to the GPU as a
   `GdkMemoryTexture` in `GDK_MEMORY_R8G8B8A8_PREMULTIPLIED`; no swizzle.
-- The core links a static libpng 1.2 (`fv_png`). The app links with
-  `--exclude-libs,ALL` so those symbols are not exported and do not interpose
-  the system libpng16 GTK uses.
+- The shared core holds a static libpng 1.2 (`fv_png`), zlib, expat and
+  libtiff. It is linked with `--exclude-libs` for those four, so their symbols
+  are not exported and do not interpose the system copies GTK uses.
 - The frame is placed with a `GskTransform` built as translate · rotate ·
   skew · scale. GSK's cairo renderer draws a transform made from a general
   `graphene_matrix_t` as a pink fill.

@@ -6,7 +6,7 @@
 # Builds a catalog from the sample data, runs `peregrine-gtk --catalog
 # --center --shot` on the Charleston orthophoto under xvfb-run, and checks
 # that the status line names the GeoTIFF series and that the PNG holds a
-# picture rather than one flat colour. Prints "SKIPPED:" without the data.
+# picture rather than one flat colour, then that the OSM package draws. Prints "SKIPPED:" without the data.
 # Inputs: APP, BUILD_CATALOG, DATA (testdata/), GEOTRANS (MSPCCS_DATA; empty
 # leaves it unset), XVFB_RUN, WORK (a scratch directory).
 
@@ -69,4 +69,31 @@ endif()
 file(SIZE ${SHOT} bytes)
 if(bytes LESS 100000)
   message(FATAL_ERROR "${SHOT} is ${bytes} bytes; the map was not drawn")
+endif()
+
+# The shipped OSM package draws the catalog's OpenStreetMap coverage over the
+# orthophoto: the same view with it must differ from the one above.
+if(EXISTS ${DATA}/OSM/kiawah.mbtiles)
+  execute_process(
+    COMMAND ${XVFB_RUN} -a ${APP} --catalog ${CATALOG} --center 32.5814,-80.1416,6714
+            --run overlay.toggle.peregrine.osm.overlay --shot ${WORK}/osm.png
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err
+    TIMEOUT 60)
+  message(STATUS "osm: ${out}${err}")
+  if(NOT result EQUAL 0 OR NOT EXISTS ${WORK}/osm.png)
+    message(FATAL_ERROR "peregrine-gtk --shot osm.png failed (${result})")
+  endif()
+  if("${out}${err}" MATCHES "Command failed")
+    message(FATAL_ERROR "the peregrine.osm package did not load")
+  endif()
+  if(NOT "${out}${err}" MATCHES "osm\\.png: 1:6,714 \\| geotiff Color")
+    message(FATAL_ERROR "the OSM overlay changed the base map or the scale")
+  endif()
+  file(SHA256 ${SHOT} base)
+  file(SHA256 ${WORK}/osm.png osm)
+  if(base STREQUAL osm)
+    message(FATAL_ERROR "the OSM overlay drew nothing")
+  endif()
 endif()

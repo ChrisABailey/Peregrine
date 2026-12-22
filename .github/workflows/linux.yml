@@ -151,6 +151,7 @@ jobs:
         run: |
           sudo apt-get install -y ./dist/peregrine_*.deb
           dpkg -L peregrine | grep -q /usr/share/peregrine/geotrans/egm96.grd
+          dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.osm/lib/linux-x86_64/libosmoverlay.so
           XDG_CONFIG_HOME="$RUNNER_TEMP/config" GSK_RENDERER=cairo \
             xvfb-run -a peregrine-gtk --shot "$RUNNER_TEMP/installed.png"
           test -s "$RUNNER_TEMP/installed.png"

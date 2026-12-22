@@ -263,15 +263,15 @@ written (`port/linux-plan.md`).
 window, generated menus, toolbar and shortcuts, file and question dialogs, Map
 Data Sources, Map and Overlay Options, Go To / Find, the docked layers panel,
 Properties with all its pages, the attribute table, feature form, style and
-fields panels, New Feature Layer and the route profile. CI builds it on every
+fields panels, New Feature Layer and the route profile. It loads overlay
+packages: the shipped OSM overlay, AIS traffic when built with libcurl, and
+those in the user's package directory. CI builds it on every
 pull request and publishes a `.deb` for version tags. Not yet on Linux, each
 briefed in `port/linux-plan.md`:
-- loading packages (so no OSM overlay, AIS, plug-ins or web layers yet) and
-  package icons — row LX-PX;
 - the Ownship window, the moving map's Feed dialog and its editor icons — LX-OS;
 - the Add Web Layer window, and libcurl in CI and the `.deb` — LX-WF;
-- the Overlay Manager, Select by Attributes and the style-rule windows, which
-  follow once the packages land.
+- the Overlay Manager (packages are installed by hand until then), the map's
+  context menu and Get Info, Select by Attributes and the style-rule windows.
 
 ## PythonView (Python test App)
 

@@ -176,8 +176,12 @@ if(TARGET peregrine-gtk)
   set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
   set(CPACK_DEBIAN_PACKAGE_SECTION science)
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-  # The label font DeskKit looks for, and the symbolic icons the toolbar names.
+  # The shipped packages find the shared core in the running app, without an
+  # rpath; dpkg-shlibdeps needs to be told where it is.
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS ${CMAKE_BINARY_DIR}/port/sdk)
+  # The label font DeskKit looks for; the symbolic icons the toolbar names and the
+  # SVG reader for them and for package icons.
   set(CPACK_DEBIAN_PACKAGE_DEPENDS "fonts-dejavu-core")
-  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "adwaita-icon-theme")
+  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "adwaita-icon-theme, librsvg2-common")
   include(CPack)
 endif()

@@ -11,6 +11,8 @@
 #include <iostream>
 
 #include "fv_desk_catalog_build.h"
+#include "fv_enc_format.h"
+#include "fv_osm_format.h"
 #include "fvkit/formats/registry.h"
 
 int main(int argc, char** argv) {
@@ -19,6 +21,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   fv::RegisterBuiltinFormats();
+  // The formats DeskHost adds to the built-in ones.
+  fv::RegisterEncFormat();
+  fv::RegisterOsmFormat();
   fv::desk::CatalogBuild build(argv[2], fv::desk::PlanScan(argv[1]));
   build.Wait();
   for (const std::string& e : build.Errors()) std::cerr << e << "\n";
