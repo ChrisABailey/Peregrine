@@ -165,11 +165,13 @@ TEST_F(PackagesTest, ReturnAndEscapeReachAPackageEditor) {
   ASSERT_TRUE(host().IsEnabled("edit.undo"));
   EXPECT_EQ(host().Execute("edit.undo"), "");
 
-  // Escape drops the path being drawn.
-  Drain();
-  path = dynamic_cast<Gtk::ToggleButton*>(ToolbarButton("Path"));
-  ASSERT_NE(path, nullptr);
-  if (!path->get_active()) ASSERT_TRUE(path->activate_action(path->get_action_name()));
+  // Escape drops the path being drawn. Return disarmed the tool, which the
+  // button shows from the next frame.
+  ASSERT_TRUE(SpinUntil([&] {
+    path = dynamic_cast<Gtk::ToggleButton*>(ToolbarButton("Path"));
+    return path != nullptr && !path->get_active();
+  }));
+  ASSERT_TRUE(path->activate_action(path->get_action_name()));
   if (!MapMenuOffers("Finish Measurement", x, y)) {
     Click(x - 80, y);
     Click(x, y - 60);
