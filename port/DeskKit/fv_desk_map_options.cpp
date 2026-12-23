@@ -475,6 +475,14 @@ std::string AppDataDir() { return AppDataDirStorage(); }
 
 std::string DefaultOsmStyle() { return AppDataPath("osm-styles/peregrine-osm.json"); }
 
+std::string DefaultBasemapDir() {
+  const std::string dir = AppDataPath("basemap/tiros3");
+  if (dir.empty()) return dir;
+  std::error_code ec;
+  const std::filesystem::path real = std::filesystem::canonical(dir, ec);
+  return ec ? dir : real.string();
+}
+
 void SetGeoTransDataDir(const std::string& dir) {
   std::string use = dir;
   if (use.empty()) {

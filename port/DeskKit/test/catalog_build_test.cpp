@@ -61,6 +61,69 @@ class CatalogBuildTest : public ::testing::Test {
   }
 };
 
+TEST_F(CatalogBuildTest, TheDefaultCatalogIsMadeWithTheBasemapOnce) {
+  Scratch dir;
+  StubFrames()["tiros"] = {Frame("world", GeoRect{{-90, -180}, {90, 180}}, "008K", 3e7)};
+  const std::string basemap = dir.Path("app/tiros3");
+  const std::string catalog = dir.Path("user/peregrine/catalog.sqlite");
+  fs::create_directories(basemap);
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, basemap).ok());
+  std::vector<fv::DataSourceRow> rows = Sources(catalog);
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].path, basemap);
+  EXPECT_EQ(rows[0].format, "tiros");
+  std::string roots;
+  {
+    fv::Catalog cat;
+    ASSERT_TRUE(cat.Open(catalog).ok());
+    ASSERT_TRUE(cat.Meta(fv::desk::kScanRootsMetaKey, &roots).ok());
+    EXPECT_EQ(roots, basemap + "\n");
+    // The user takes the base map off the list and clears its coverage.
+    ASSERT_TRUE(cat.SetMeta(fv::desk::kScanRootsMetaKey, "").ok());
+    ASSERT_TRUE(cat.RemoveDataSource(rows[0].id).ok());
+  }
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, basemap).ok());
+  EXPECT_TRUE(Sources(catalog).empty());
+  // Still not wanted when the app and its base map have moved.
+  fs::rename(dir.Path("app"), dir.Path("app2"));
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, dir.Path("app2/tiros3")).ok());
+  EXPECT_TRUE(Sources(catalog).empty());
+}
+
+TEST_F(CatalogBuildTest, TheDefaultCatalogFollowsABasemapThatMoved) {
+  Scratch dir;
+  StubFrames()["tiros"] = {Frame("world", GeoRect{{-90, -180}, {90, 180}}, "008K", 3e7)};
+  const std::string catalog = dir.Path("catalog.sqlite");
+  // Without a base map the catalog is empty, and one that appears is added.
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, "").ok());
+  EXPECT_TRUE(Sources(catalog).empty());
+  fs::create_directories(dir.Path("a/tiros3"));
+  fs::create_directories(dir.Path("b/tiros3"));
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, dir.Path("a/tiros3")).ok());
+  // The user's own folder stays through the move.
+  fs::create_directories(dir.Path("mine"));
+  {
+    fv::Catalog cat;
+    ASSERT_TRUE(cat.Open(catalog).ok());
+    ASSERT_TRUE(cat.SetMeta(fv::desk::kScanRootsMetaKey,
+                            dir.Path("a/tiros3") + "\n" + dir.Path("mine") + "\n").ok());
+  }
+  // While the old one is there, another copy of the app changes nothing.
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, dir.Path("b/tiros3")).ok());
+  ASSERT_EQ(Sources(catalog).size(), 1u);
+  EXPECT_EQ(Sources(catalog)[0].path, dir.Path("a/tiros3"));
+
+  fs::remove_all(dir.Path("a"));
+  ASSERT_TRUE(fv::desk::PrepareDefaultCatalog(catalog, dir.Path("b/tiros3")).ok());
+  ASSERT_EQ(Sources(catalog).size(), 1u);
+  EXPECT_EQ(Sources(catalog)[0].path, dir.Path("b/tiros3"));
+  fv::Catalog cat;
+  std::string roots;
+  ASSERT_TRUE(cat.Open(catalog).ok());
+  ASSERT_TRUE(cat.Meta(fv::desk::kScanRootsMetaKey, &roots).ok());
+  EXPECT_EQ(roots, dir.Path("b/tiros3") + "\n" + dir.Path("mine") + "\n");
+}
+
 TEST_F(CatalogBuildTest, PlanScansEachFormatInItsOwnFolderOnly) {
   Scratch dir;
   const std::string root = dir.Path("data");

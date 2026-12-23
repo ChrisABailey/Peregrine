@@ -169,6 +169,22 @@ std::string DefaultUserSettingsPath() {
 #endif
 }
 
+std::string DefaultUserDataDir() {
+#if defined(_WIN32) || defined(__APPLE__)
+  const std::string settings = DefaultUserSettingsPath();
+  return settings.empty() ? settings : fs::path(settings).parent_path().string();
+#else
+  if (const char* xdg = Env("XDG_DATA_HOME")) return (fs::path(xdg) / "peregrine").string();
+  if (const char* home = Env("HOME")) return (fs::path(home) / ".local" / "share" / "peregrine").string();
+  return std::string();
+#endif
+}
+
+std::string DefaultCatalogPath() {
+  const std::string data = DefaultUserDataDir();
+  return data.empty() ? data : (fs::path(data) / "catalog.sqlite").string();
+}
+
 std::string DefaultUserCacheDir() {
 #if defined(_WIN32)
   if (const char* local = Env("LOCALAPPDATA")) return (fs::path(local) / "Peregrine" / "cache").string();

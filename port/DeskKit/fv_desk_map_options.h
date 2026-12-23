@@ -63,14 +63,18 @@ MapOptionsSource DataOptions();
 /// coordinate conversion takes effect on the next launch.
 void SetGeoTransDataDir(const std::string& dir);
 
-/// The directory of data shipped with the app: `geotrans/` (datum tables) and
-/// `osm-styles/` (style sheets). The mac bundle's Resources, or
+/// The directory of data shipped with the app: `geotrans/` (datum tables),
+/// `osm-styles/` (style sheets) and `basemap/` (whole-world background maps). The mac bundle's Resources, or
 /// `<prefix>/share/peregrine` on Linux. Process-wide; set before settings load.
 void SetAppDataDir(const std::string& dir);
 std::string AppDataDir();
 
 /// `<AppDataDir()>/osm-styles/peregrine-osm.json`, or "" when it is not there.
 std::string DefaultOsmStyle();
+
+/// `<AppDataDir()>/basemap/tiros3` with symbolic links resolved, or "" when it
+/// is not there: the map a first launch opens on.
+std::string DefaultBasemapDir();
 
 /// The Route page's Routing section: `routing.graph`, `routing.rules` and
 /// `routing.profile`, which the shell's one planner reads rather than each
