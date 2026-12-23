@@ -450,9 +450,13 @@ void MapWindow::PresentNotice(const std::string& notice) {
 
 // MARK: Snapshot
 
-std::string MapWindow::WriteSnapshot(const std::string& path) {
+void MapWindow::PrepareSnapshot() {
   canvas_.RenderNow();
   RefreshStatus();
+}
+
+std::string MapWindow::WriteSnapshot(const std::string& path) {
+  PrepareSnapshot();
   const int w = content_.get_width();
   const int h = content_.get_height();
   GtkNative* native = gtk_widget_get_native(GTK_WIDGET(gobj()));

@@ -78,6 +78,8 @@ class MapWindow : public Gtk::ApplicationWindow {
   /// Shows or hides the layers panel, tells the core (the toolbar toggle's
   /// checked state) and remembers the choice for the next launch.
   void SetLayersShown(bool shown);
+  /// Finishes the map and the status line, for `WriteSnapshot` a frame later.
+  void PrepareSnapshot();
   /// The divider between the map and the layers panel.
   Gtk::Paned& split() { return split_; }
   /// The dialogs the core opened, or null before the first time each is

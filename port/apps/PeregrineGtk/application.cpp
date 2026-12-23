@@ -83,6 +83,14 @@ void Application::Run(const std::string& command_id) {
 /// then quits.
 bool Application::ShotWhenReady(const Glib::RefPtr<Gdk::FrameClock>&) {
   if (window_->canvas().get_width() <= 0) return G_SOURCE_CONTINUE;
+  // The settled map changes the status line, which GTK lays out after this
+  // callback; a snapshot before that would leave the whole content out.
+  if (!shot_prepared_) {
+    window_->PrepareSnapshot();
+    shot_prepared_ = true;
+    window_->canvas().queue_draw();
+    return G_SOURCE_CONTINUE;
+  }
   const std::string error = window_->WriteSnapshot(options_.shot);
   if (!error.empty()) {
     std::cerr << "--shot: " << error << "\n";
