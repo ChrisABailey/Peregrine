@@ -65,7 +65,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git ccache \
-            libsqlite3-dev xvfb xauth fonts-dejavu-core \
+            libsqlite3-dev libcurl4-openssl-dev xvfb xauth fonts-dejavu-core \
             python3-dev python3-numpy python3-pytest python3-tk \
             ${{ matrix.packages }}
 
@@ -152,6 +152,8 @@ jobs:
           sudo apt-get install -y ./dist/peregrine_*.deb
           dpkg -L peregrine | grep -q /usr/share/peregrine/geotrans/egm96.grd
           dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.osm/lib/linux-x86_64/libosmoverlay.so
+          dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.web/lib/linux-x86_64/libwebfeatures.so
+          dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.ais/lib/linux-x86_64/libaistraffic.so
           XDG_CONFIG_HOME="$RUNNER_TEMP/config" GSK_RENDERER=cairo \
             xvfb-run -a peregrine-gtk --shot "$RUNNER_TEMP/installed.png"
           test -s "$RUNNER_TEMP/installed.png"
