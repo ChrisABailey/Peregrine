@@ -180,6 +180,16 @@ editor only while a button is down (Desk decides). What is left for the shell:
   shell needs no SSE code. Its alarms arrive as `DeskShell::ShowNotice`; nothing else in the
   GTK shell changes. It appears once GTK calls `LoadPackages`.
 
+- **Python bridge in the .deb** (Chris 2026-12-23: yes, ship it). Install
+  `libperegrine_python.so` in the `peregrine` component beside `libperegrine_core`, where
+  `DefaultPythonBridgePath()` looks for it (the directory of the library holding DeskKit),
+  together with whatever the bridge needs at run time that the system Python lacks. The
+  libpython dependency comes from dpkg-shlibdeps; check that `Depends` names the distro's
+  `libpython3.x` and nothing from the build tree. The shipped Python packages
+  (`peregrine.coverage`, analysis-py if it ships) then load in an installed app instead of
+  listing as *unavailable*. CI's `.deb` job installs the package and proves one Python package
+  loads.
+
 Proof: with `port/sdk/examples` linked, the rangerings-c editor's mode button shows
 `rings.svg` and its Show Labels tool `labels.svg`; analysis-py's palette (Line, Path, Area,
 Viewshed, Profile) draws a line with clicks and Return, a vertex drag undoes from Edit ▸ Undo,
@@ -820,6 +830,7 @@ the frame sections show the RPF header and the UHL/DSI/ACC fields.
 | LX2 | **GTK skeleton** (DK4 on Linux) — `Gtk::Application`, window, map widget on `DeskHost`, status bar, pan/wheel/pinch/Page Up/Down, `--catalog`/`--center`/`--shot` | `--shot` under Xvfb writes a PNG; empty catalog shows the empty-state status |
 | LX3 | **Generated menus** (DK7) — `Gio::Menu` from the menu model, actions bound to DeskKit commands, Ctrl shortcuts; any Swift-shaped leak in DeskKit fixed additively | every command reachable; menu rebuilds on catalog change |
 | LX-PX | **Plugin parity on GTK** — package icons from absolute paths, editor keys, options choice check, shipped packages directory (section above) | rangerings-c icons in the toolbar; analysis-py edits and undoes; `--shot` with `--run overlay.toggle.peregrine.osm.overlay` draws OSM over the base map |
+| LX-PY | **Python bridge in the .deb** — install `libperegrine_python` beside the core, libpython from shlibdeps (§ Plugin overlay parity) | an installed `.deb` lists `peregrine.coverage` as loaded, not unavailable; `dpkg -I` shows a `libpython3.x` dependency and no build-tree path |
 | LX-OS | **Ownship on GTK** — Ownship window, Feed dialog (`kOptionsFeed`), moving map editor icons (section above) | `kiawah_cycle.gpx` opens on its last fix with its trail; scrub, play at 10×; a live UDP feed moves the ship and Apply restarts only that map |
 | LX-WF | **Web feature layers on GTK** — `LoadPackages` (shared with LX-PX), libcurl in apt/CI/.deb, Add Web Layer window (section above) | NWS warnings listed and drawn over Charleston; GeoMet snowfall styled by class; FAA airspace opens; a saved workspace reopens its web layer |
 | LX-MG | **Magnifier on GTK** — lens texture, circular clip with rim and label, drag and scroll routed to the lens, toolbar icon (section above) | `--shot` with `--run map.magnifier` over CADRG and Kiawah OSM shows the lens and its collar; dragging, panning underneath and 2×/4×/8× scroll stepping checked by hand |

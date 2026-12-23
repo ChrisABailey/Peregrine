@@ -221,6 +221,21 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         return true
     }
 
+    /// Opens the last catalog at its last view, else the user's default catalog,
+    /// which is made on first launch with the world base map from the bundle.
+    /// A problem that still left a catalog open is shown, not fatal.
+    /// Returns whether a catalog is open.
+    @discardableResult
+    func openStartupCatalog() -> Bool {
+        let error = String(host.OpenStartupCatalog(std.string("")))
+        let path = String(host.CatalogPath())
+        let opened = !path.isEmpty && path != ":memory:"
+        if opened { catalogDidChange() }
+        refreshStatus()
+        if !error.isEmpty { present(error: "Could not open the map catalog", detail: error) }
+        return opened
+    }
+
     /// Titles the window after the open catalog and remembers it for the
     /// next launch and the Open Recent menu.
     private func catalogDidChange() {

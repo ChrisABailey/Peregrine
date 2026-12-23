@@ -42,18 +42,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
 
         let args = Arguments(CommandLine.arguments)
-        let stored = String(main.host.LastCatalog())
-        let last: String? = stored.isEmpty ? nil : stored
+        let opened: Bool
+        if let path = args.catalog {
+            opened = FileManager.default.fileExists(atPath: path)
+                && main.openCatalog(URL(fileURLWithPath: path))
+        } else {
+            opened = main.openStartupCatalog()
+        }
         var groupsRun = false
-        if let path = args.catalog ?? last, FileManager.default.fileExists(atPath: path),
-           main.openCatalog(URL(fileURLWithPath: path)) {
+        if opened {
             groupsRun = true
             // A map group is chosen before the camera, so `--center`'s scale settles
             // on that group's ladder rather than the one open at launch.
             for id in args.run where id.hasPrefix("map.group.") { run(id) }
             if let c = args.center {
                 main.goTo(lat: c.lat, lon: c.lon, scale: c.scale)
-            } else if path == last {
+            } else if args.catalog != nil, args.catalog == String(main.host.LastCatalog()) {
                 main.restoreView()
             }
         }
