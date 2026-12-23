@@ -225,8 +225,8 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
   if (t.job_changed) UpdateJob();
   if (t.options_requested) {
     const int kind = host_->TakeOptionsRequest();
-    if (kind == fv::desk::kOptionsMap || kind == fv::desk::kOptionsOverlay) {
-      ShowPanel(kind == fv::desk::kOptionsMap ? map_options_ : overlay_options_,
+    if (kind >= 0 && kind < static_cast<int>(options_.size())) {
+      ShowPanel(options_[static_cast<size_t>(kind)],
                 [this, kind] { return std::make_unique<OptionsWindow>(*host_, kind, *this); });
     }
   }
@@ -234,6 +234,9 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
   if (t.profile_requested && host_->TakeRouteProfileRequest())
     ShowPanel(profile_, [this] { return std::make_unique<ProfileWindow>(*host_, *this); });
   if (t.profile_changed && profile_ && profile_->get_visible()) profile_->Reload();
+  if (t.ownship_requested && host_->TakeOwnshipRequest())
+    ShowPanel(ownship_, [this] { return std::make_unique<OwnshipWindow>(*host_, *this); });
+  if (t.ownship_changed && ownship_ && ownship_->get_visible()) ownship_->Reload();
   if (t.layers_requested && host_->TakeLayersRequest()) SetLayersShown(true);
   if (t.layers_hide_requested && host_->TakeLayersHideRequest()) SetLayersShown(false);
   if (t.layers_changed && layers_->get_visible()) layers_->Reload();

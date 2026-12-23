@@ -3,8 +3,8 @@
 // Part of Peregrine, a cross-platform port of FalconView(tm).
 // See COPYING.LESSER and NOTICE.md for the full licensing picture.
 
-/// options_window.h — Map ▸ Options and Overlay ▸ Options, the counterpart of
-/// OptionsWindow.swift.
+/// options_window.h — Map ▸ Options, Overlay ▸ Options and a moving map's
+/// Feed…, the counterpart of OptionsWindow.swift.
 #pragma once
 
 #include <gtkmm.h>

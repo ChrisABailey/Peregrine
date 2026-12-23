@@ -8,6 +8,7 @@
 
 #include <gtkmm.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "map_canvas.h"
 #include "new_layer_window.h"
 #include "options_window.h"
+#include "ownship_window.h"
 #include "profile_window.h"
 
 namespace peregrine {
@@ -83,8 +85,9 @@ class MapWindow : public Gtk::ApplicationWindow {
   PropertiesWindow* properties_window() { return properties_.get(); }
   NewLayerWindow* new_layer_window() { return new_layer_.get(); }
   ProfileWindow* profile_window() { return profile_.get(); }
+  OwnshipWindow* ownship_window() { return ownship_.get(); }
   /// The options window of `kind` (a `fv::desk::HostOptionsKind`), or null.
-  OptionsWindow* options_window(int kind) { return kind == 0 ? map_options_.get() : overlay_options_.get(); }
+  OptionsWindow* options_window(int kind) { return options_.at(static_cast<size_t>(kind)).get(); }
   /// The progress dialog of a running job, or null.
   JobDialog* job_dialog() { return job_dialog_.get(); }
   /// Renders the current view and writes the window's content (map and
@@ -142,8 +145,9 @@ class MapWindow : public Gtk::ApplicationWindow {
   std::unique_ptr<PropertiesWindow> properties_;
   std::unique_ptr<NewLayerWindow> new_layer_;
   std::unique_ptr<ProfileWindow> profile_;
-  std::unique_ptr<OptionsWindow> map_options_;
-  std::unique_ptr<OptionsWindow> overlay_options_;
+  std::unique_ptr<OwnshipWindow> ownship_;
+  /// By `fv::desk::HostOptionsKind`.
+  std::array<std::unique_ptr<OptionsWindow>, 3> options_;
 };
 
 }  // namespace peregrine
