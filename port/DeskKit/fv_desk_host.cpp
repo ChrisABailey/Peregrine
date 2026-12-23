@@ -1265,9 +1265,10 @@ std::string DeskHost::LoadSettings(const std::string& user_settings_path) {
   // A file that will not read is never overwritten; options then last the session.
   if (s.ok()) m.user_path = user_path;
   else if (error.empty()) error = s.message;
+  m.saved_user_gen = m.user.Generation();
+  FollowRenamedDataFiles(m.user);
   m.user.ApplyTo(m.settings);
   m.desk->SetUserSettings(&m.user);
-  m.saved_user_gen = m.user.Generation();
   m.desk->SettingsLoaded();
   return error;
 }

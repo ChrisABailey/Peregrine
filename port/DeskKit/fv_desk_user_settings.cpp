@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <system_error>
 
@@ -148,6 +149,29 @@ void UserSettings::CaptureFrom(const Settings& settings, const std::string& pref
   const std::string p = Lower(prefix);
   for (const std::string& key : settings.Keys())
     if (key.compare(0, p.size(), p) == 0) Set(key, settings.GetString(key));
+}
+
+int FollowRenamedDataFiles(UserSettings& settings) {
+  static const std::map<std::string, std::string> kRenamed = {
+      {"peregrine-osm.json", "osm-bike-style.json"},
+      {"peregrine-osm-dark.json", "osm-bike-style-dark.json"},
+      {"kiawah-trails.json", "osm-beach-style.json"},
+      {"kiawah-trails-dark.json", "osm-beach-style-dark.json"},
+      {"route-weights-city.json", "bike-weights-city.json"},
+      {"route-weights.json", "bike-weights-beach.json"},
+  };
+  int changed = 0;
+  for (const char* key : {"osm.style", "osm.style_dark", "routing.rules"}) {
+    const fs::path path(settings.Get(key));
+    const auto it = kRenamed.find(path.filename().string());
+    std::error_code ec;
+    if (it == kRenamed.end() || fs::exists(path, ec)) continue;
+    const fs::path now = path.parent_path() / it->second;
+    if (!fs::exists(now, ec)) continue;
+    settings.Set(key, now.string());
+    ++changed;
+  }
+  return changed;
 }
 
 std::string DefaultUserSettingsPath() {
