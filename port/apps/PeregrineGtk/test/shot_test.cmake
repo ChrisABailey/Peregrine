@@ -3,7 +3,7 @@
 # Part of Peregrine, a cross-platform port of FalconView(tm).
 # See COPYING.LESSER and NOTICE.md for the full licensing picture.
 
-# Runs `peregrine-gtk --shot` with no catalog under xvfb-run and checks that a
+# Runs `peregrine-gtk --shot` on an empty catalog under xvfb-run and checks that a
 # PNG is written and the status line reports the empty catalog.
 # Inputs: APP (the binary), XVFB_RUN, WORK (a scratch directory).
 
@@ -18,8 +18,10 @@ set(ENV{GSK_RENDERER} cairo)
 # Under a Wayland session GTK would open on the desktop rather than on Xvfb.
 set(ENV{GDK_BACKEND} x11)
 
+# SQLite takes a file of no bytes as an empty database.
+file(TOUCH ${WORK}/empty.sqlite)
 execute_process(
-  COMMAND ${XVFB_RUN} -a ${APP} --shot ${SHOT}
+  COMMAND ${XVFB_RUN} -a ${APP} --catalog ${WORK}/empty.sqlite --shot ${SHOT}
   RESULT_VARIABLE result
   OUTPUT_VARIABLE out
   ERROR_VARIABLE err

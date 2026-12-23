@@ -52,6 +52,11 @@ class MapWindow : public Gtk::ApplicationWindow {
 
   /// Opens a catalog; on failure shows the error and keeps the current one.
   bool OpenCatalog(const std::string& path);
+  /// Opens the last catalog at the last view, or the default one, which the
+  /// first launch creates; shows the error.
+  void OpenStartupCatalog();
+  /// Saves the camera for the next launch.
+  void SaveView();
   /// Moves the camera; a `scale` of 0 keeps the current one.
   void GoTo(double lat, double lon, double scale);
   void RefreshStatus();

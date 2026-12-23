@@ -154,8 +154,10 @@ jobs:
           dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.osm/lib/linux-x86_64/libosmoverlay.so
           dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.web/lib/linux-x86_64/libwebfeatures.so
           dpkg -L peregrine | grep -q /usr/share/peregrine/packages/peregrine.ais/lib/linux-x86_64/libaistraffic.so
-          XDG_CONFIG_HOME="$RUNNER_TEMP/config" GSK_RENDERER=cairo \
-            xvfb-run -a peregrine-gtk --shot "$RUNNER_TEMP/installed.png"
+          # A first launch: the app makes its default catalog over the installed base map.
+          XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_DATA_HOME="$RUNNER_TEMP/data" GSK_RENDERER=cairo \
+            xvfb-run -a peregrine-gtk --shot "$RUNNER_TEMP/installed.png" 2>&1 | tee installed.log
+          grep -q 'installed\.png: .*tiros' installed.log
           test -s "$RUNNER_TEMP/installed.png"
 
       - name: Upload the .deb

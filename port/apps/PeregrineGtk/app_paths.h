@@ -11,10 +11,10 @@
 
 namespace peregrine {
 
-/// Points MSPCCS_DATA at the GEOTRANS datum tables installed beside the app
-/// (`<prefix>/share/peregrine/geotrans`) when the environment does not set it.
-/// A build-tree binary has no such directory and leaves it unset.
-void UseInstalledData();
+/// The data shipped with the app, for `DeskHost::SetAppDataDir`:
+/// `<prefix>/share/peregrine` when installed, `build/app-data` (links into the
+/// source tree) in the tree, or "" when there is none.
+std::string AppDataDirectory();
 
 /// Points DeskKit at the build tree's Python bridge, which is not beside the
 /// shared core there. An installed app keeps DeskKit's default.

@@ -92,6 +92,7 @@ MapWindow::MapWindow()
       canvas_(*host_),
       menus_(*host_, [this](const std::string& id) { Execute(id); }) {
   host_->SetPropertiesTabs(true);
+  host_->SetAppDataDir(AppDataDirectory());
   const std::string settings_error = host_->LoadSettings(std::string());
   const std::string log_error = host_->StartLog(std::string(), kAppVersion);
   if (!log_error.empty()) std::cerr << "Peregrine: no log file: " << log_error << "\n";
@@ -198,6 +199,19 @@ bool MapWindow::OpenCatalog(const std::string& path) {
   CatalogDidChange();
   RefreshStatus();
   return true;
+}
+
+void MapWindow::OpenStartupCatalog() {
+  const std::string error = host_->OpenStartupCatalog(std::string());
+  CatalogDidChange();
+  RefreshStatus();
+  if (!error.empty()) PresentError("Could not open the map catalog", error);
+}
+
+void MapWindow::SaveView() {
+  host_->RememberView();
+  const std::string error = host_->SaveUserSettings();
+  if (!error.empty()) std::cerr << "Peregrine: settings not saved: " << error << "\n";
 }
 
 /// Remembers the catalog's name for the title.

@@ -46,7 +46,7 @@ whole-tree build are in the root `README.md` (*Build ▸ Linux*); the app needs
 
 ```sh
 cmake -B build -G Ninja && cmake --build build -j
-build/port/apps/PeregrineGtk/peregrine-gtk --catalog <catalog.sqlite>
+build/port/apps/PeregrineGtk/peregrine-gtk
 xvfb-run -a build/port/apps/PeregrineGtk/peregrine-gtk --shot /tmp/shot.png
 ```
 
@@ -54,15 +54,24 @@ The target is skipped, with a configure message, when gtkmm-4.0 is not
 installed. Under a Wayland session GTK prefers the desktop to Xvfb, so a
 `--shot` run there needs `GDK_BACKEND=x11` (the tests set it).
 
+### First launch
+
+With no `--catalog` the app opens the last catalog at the last view. The first
+time there is none, so it makes one, `$XDG_DATA_HOME/peregrine/catalog.sqlite`
+(`~/.local/share/peregrine/` by default), over the whole-world TIROS base map:
+`testdata/tiros3` from the build tree, `share/peregrine/basemap` when installed.
+It is an ordinary catalog: Map ▸ Map Data Sources… adds folders to it. The base
+map is added once, so taking it off the list is final; it is catalogued again
+only if the copy it came from is gone. Deleting the file starts afresh. When the
+last catalog is missing the app says so and opens this one.
+
 ### On the sample data
 
-Map ▸ Map Data Sources… asks for a new catalog file, then lists the folders
-to scan: Add… the `testdata` directory and Generate Coverage. The test helper
-`peregrine-gtk-build-catalog` does the same build from the command line.
-GeoTIFF needs the GEOTRANS datum tables in `MSPCCS_DATA`:
+In Map ▸ Map Data Sources…, Add… the `testdata` directory and Generate Coverage.
+The test helper `peregrine-gtk-build-catalog` builds a separate catalog from the
+command line:
 
 ```sh
-export MSPCCS_DATA=$PWD/fvw_core/PdfLib/sdk/lib
 build/port/apps/PeregrineGtk/peregrine-gtk-build-catalog $PWD/testdata /tmp/sample.sqlite
 build/port/apps/PeregrineGtk/peregrine-gtk --catalog /tmp/sample.sqlite \
     --center 32.5814,-80.1416,6714
@@ -87,6 +96,7 @@ Layer Fields) and adds the Feature Layer menu.
 | `peregrine_gtk.dialogs`, `WebLayersWindowTest` | over a fake service, without the network: Add Web Layer lists the layers, adds the ticked one and remembers the service; errors show in the status line; closing stops a listing |
 | `peregrine_gtk.dialogs`, `OwnshipWindowTest` | over a GPX replay: the Ownship window's time row seeks, plays at 10× and pauses, filling it neither seeks nor sets the speed, and it is off without a replay; the Moving Map Feed dialog switches a map to NMEA over UDP and a sentence sent to its port moves the ship |
 | `peregrine_gtk.shot_empty_catalog` | `--shot` writes a PNG and the status line reports the empty catalog |
+| `peregrine_gtk.first_launch` | with empty user directories and no options, the app makes the default catalog and draws the world, and opens it again on the second launch; `installed_shot` repeats it on the installed copy |
 | `peregrine_gtk.shot_testdata` | a catalog built from `testdata/` opens at `--center` on the orthophoto, the status line names it, GEOTRANS finds its datum tables, and the PNG holds the picture; `--run overlay.toggle.peregrine.osm.overlay` draws over it |
 | `peregrine_gtk.installed_shot` | the same, from a copy installed into a scratch prefix with `MSPCCS_DATA` unset: the installed app finds the datum tables installed beside it |
 
@@ -105,13 +115,14 @@ app and what it reads at run time:
 | `share/peregrine/packages/` | the shipped overlay packages that were built |
 | `share/applications/`, `share/icons/hicolor/scalable/apps/`, `share/metainfo/` | the launcher entry, icon and AppStream metadata (`data/`) |
 | `share/peregrine/geotrans/` | the GEOTRANS datum tables (`fvw_core/PdfLib/sdk/lib`) |
+| `share/peregrine/basemap/` | the whole-world TIROS levels (`testdata/tiros3`, 16 km and 8 km), for the default catalog |
 | `share/peregrine/osm-styles/` | the OpenStreetMap style sheets (`port/Osm/styles`), for the `osm.style` option |
 | `share/doc/peregrine/` | the licence files |
 
-When `MSPCCS_DATA` is unset, the app sets it to `../share/peregrine/geotrans`
-relative to its own executable, so an install under any prefix needs no
-environment. A build-tree binary has no such directory and still needs
-`MSPCCS_DATA`, as above.
+The app finds this data relative to its own executable, so an install under any
+prefix needs no environment. A build-tree binary uses `build/app-data`, links
+into the source tree with the same layout. `MSPCCS_DATA`, when set, still wins
+over the shipped datum tables.
 
 `cd build && cpack --config CPackConfig.cmake` builds
 `peregrine_<version>_<arch>.deb` from that component; the version is the
@@ -125,14 +136,13 @@ The same options as the macOS app, parsed by DeskKit (`fv_desk_launch.h`):
 
 | Option | Effect |
 |---|---|
-| `--catalog <path>` | Opens a catalog. |
+| `--catalog <path>` | Opens a catalog; without it, the last one or the default (*First launch*). |
 | `--center lat,lon[,scale]` | Moves the camera there and chooses the map at that scale. |
 | `--open <file>` | Opens an overlay file (repeatable), after the camera is placed. |
 | `--run <command-id>` | Executes a command (repeatable): `map.group.*` before the camera is placed, so `--center`'s scale settles on that group's ladder; the rest after `--open`. |
 | `--shot <png>` | Writes the window's content (map and status bar) once the first frame is drawn, prints the status line to stderr, and quits. |
 
-Reopening the last catalog at the last view when `--catalog` is not given is
-not implemented yet. The macOS app's Edit ▸ Cut/Copy/Paste and Window menu
+The macOS app's Edit ▸ Cut/Copy/Paste and Window menu
 have no counterpart.
 
 ## Menus, toolbar and shortcuts

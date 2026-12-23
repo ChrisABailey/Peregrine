@@ -18,7 +18,7 @@ namespace peregrine {
 class MapWindow;
 
 /// One map window, set up from the launch options: `--catalog` opens a
-/// catalog, `--center` moves the camera, `--open` opens overlay files,
+/// catalog (otherwise the last one, or the default), `--center` moves the camera, `--open` opens overlay files,
 /// `--run` executes commands (map groups before the camera, the rest after
 /// `--open`), `--shot` writes the window once the first frame is drawn and
 /// quits.
@@ -30,6 +30,7 @@ class Application : public Gtk::Application {
  protected:
   explicit Application(fv::desk::LaunchOptions options);
   void on_activate() override;
+  void on_shutdown() override;
 
  private:
   void Run(const std::string& command_id);

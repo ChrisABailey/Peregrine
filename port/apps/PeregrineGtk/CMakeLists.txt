@@ -63,8 +63,19 @@ file(RELATIVE_PATH _peregrine_packages_from_build
   ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/packages)
 file(RELATIVE_PATH _peregrine_bridge_from_build
   ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/port/sdk/python/libperegrine_python.so)
+# The app data as installed under share/peregrine, as links into the source tree, so a
+# build-tree binary finds its datum tables, style sheets and base map too.
+set(PEREGRINE_APP_DATA ${CMAKE_BINARY_DIR}/app-data)
+file(MAKE_DIRECTORY ${PEREGRINE_APP_DATA}/basemap)
+file(CREATE_LINK ${CMAKE_SOURCE_DIR}/fvw_core/PdfLib/sdk/lib ${PEREGRINE_APP_DATA}/geotrans SYMBOLIC)
+file(CREATE_LINK ${CMAKE_SOURCE_DIR}/port/Osm/styles ${PEREGRINE_APP_DATA}/osm-styles SYMBOLIC)
+set(PEREGRINE_BASEMAP ${CMAKE_SOURCE_DIR}/testdata/tiros3)
+if(EXISTS ${PEREGRINE_BASEMAP})
+  file(CREATE_LINK ${PEREGRINE_BASEMAP} ${PEREGRINE_APP_DATA}/basemap/tiros3 SYMBOLIC)
+endif()
+file(RELATIVE_PATH _peregrine_data_from_build ${CMAKE_CURRENT_BINARY_DIR} ${PEREGRINE_APP_DATA})
 set_source_files_properties(app_paths.cpp PROPERTIES COMPILE_DEFINITIONS
-  "PEREGRINE_DATA_FROM_BIN=\"${_peregrine_data_from_bin}\";PEREGRINE_PACKAGES_FROM_BUILD=\"${_peregrine_packages_from_build}\";PEREGRINE_BRIDGE_FROM_BUILD=\"${_peregrine_bridge_from_build}\"")
+  "PEREGRINE_DATA_FROM_BIN=\"${_peregrine_data_from_bin}\";PEREGRINE_DATA_FROM_BUILD=\"${_peregrine_data_from_build}\";PEREGRINE_PACKAGES_FROM_BUILD=\"${_peregrine_packages_from_build}\";PEREGRINE_BRIDGE_FROM_BUILD=\"${_peregrine_bridge_from_build}\"")
 set_target_properties(peregrine-gtk PROPERTIES
   INSTALL_RPATH "$ORIGIN/${_peregrine_lib_from_bin}")
 
@@ -100,6 +111,13 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/fvw_core/PdfLib/sdk/lib/
   DESTINATION ${PEREGRINE_GTK_DATADIR}/geotrans COMPONENT peregrine)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/port/Osm/styles/
   DESTINATION ${PEREGRINE_GTK_DATADIR}/osm-styles COMPONENT peregrine)
+# The base map of the catalog the first launch makes: the whole-world levels alone.
+foreach(_level 16km 8km)
+  if(EXISTS ${PEREGRINE_BASEMAP}/topobath/${_level})
+    install(DIRECTORY ${PEREGRINE_BASEMAP}/topobath/${_level}
+      DESTINATION ${PEREGRINE_GTK_DATADIR}/basemap/tiros3/topobath COMPONENT peregrine)
+  endif()
+endforeach()
 install(FILES ${CMAKE_SOURCE_DIR}/COPYING ${CMAKE_SOURCE_DIR}/COPYING.LESSER
   ${CMAKE_SOURCE_DIR}/NOTICE.md
   DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/peregrine COMPONENT peregrine)
@@ -150,6 +168,14 @@ if(FVW_BUILD_TESTS)
         -DXVFB_RUN=${XVFB_RUN}
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/shot_test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/shot_test.cmake)
+    add_test(NAME peregrine_gtk.first_launch
+      COMMAND ${CMAKE_COMMAND}
+        -DAPP=$<TARGET_FILE:peregrine-gtk>
+        -DBASEMAP=${PEREGRINE_BASEMAP}
+        -DXVFB_RUN=${XVFB_RUN}
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/first_launch
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/test/first_launch_test.cmake)
+    set_tests_properties(peregrine_gtk.first_launch PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
     add_test(NAME peregrine_gtk.shot_testdata
       COMMAND ${CMAKE_COMMAND}
         -DAPP=$<TARGET_FILE:peregrine-gtk>

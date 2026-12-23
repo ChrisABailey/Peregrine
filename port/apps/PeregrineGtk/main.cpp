@@ -13,7 +13,6 @@
 #include "fv_desk_launch.h"
 
 int main(int argc, char** argv) {
-  peregrine::UseInstalledData();
   peregrine::UseBuildTreePythonBridge();
   const std::vector<std::string> args(argv, argv + argc);
   auto app = peregrine::Application::create(fv::desk::ParseLaunchOptions(args));

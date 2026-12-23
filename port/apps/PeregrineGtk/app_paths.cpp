@@ -33,9 +33,10 @@ fs::path InstalledData(const char* name) {
 
 }  // namespace
 
-void UseInstalledData() {
+std::string AppDataDirectory() {
   const fs::path tables = InstalledData("geotrans");
-  if (!tables.empty()) setenv("MSPCCS_DATA", tables.c_str(), 0);
+  if (!tables.empty()) return tables.parent_path().string();
+  return FromExecutable(PEREGRINE_DATA_FROM_BUILD).string();
 }
 
 void UseBuildTreePythonBridge() {

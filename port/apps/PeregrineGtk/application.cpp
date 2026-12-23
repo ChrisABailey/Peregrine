@@ -40,8 +40,15 @@ void Application::on_activate() {
   window_->present();
 
   bool groups_run = false;
-  if (!options_.catalog.empty() && window_->OpenCatalog(options_.catalog)) {
+  if (options_.catalog.empty()) {
+    window_->OpenStartupCatalog();
     groups_run = true;
+  } else {
+    const bool last = window_->host().LastCatalog() == options_.catalog;
+    groups_run = window_->OpenCatalog(options_.catalog);
+    if (groups_run && last) window_->host().RestoreView();
+  }
+  if (groups_run) {
     // A map group is chosen before the camera, so `--center`'s scale settles
     // on that group's ladder rather than the one open at launch.
     for (const std::string& id : options_.run)
@@ -58,6 +65,12 @@ void Application::on_activate() {
     if (!(groups_run && IsMapGroup(id))) Run(id);
   if (!options_.shot.empty())
     window_->canvas().add_tick_callback(sigc::mem_fun(*this, &Application::ShotWhenReady));
+}
+
+/// Saves the camera for the next launch; a `--shot` run leaves it alone.
+void Application::on_shutdown() {
+  if (window_ && options_.shot.empty()) window_->SaveView();
+  Gtk::Application::on_shutdown();
 }
 
 /// Executes a `--run` command, reporting a failure on stderr.
