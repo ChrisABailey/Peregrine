@@ -16,6 +16,7 @@ if(NOT GTKMM4_FOUND)
 endif()
 
 set(PEREGRINE_GTK_WINDOWS
+  add_web_layer_window.cpp
   app_paths.cpp
   attribute_table_window.cpp
   data_sources_window.cpp
@@ -120,7 +121,7 @@ if(FVW_BUILD_TESTS)
   if(XVFB_RUN)
     # The dialog tests show windows, so the whole binary runs under its own Xvfb.
     add_executable(peregrine_gtk_dialogs_test test/dialogs_test.cpp test/feature_windows_test.cpp
-      test/packages_test.cpp ${PEREGRINE_GTK_WINDOWS})
+      test/packages_test.cpp test/web_layers_test.cpp ${PEREGRINE_GTK_WINDOWS})
     target_include_directories(peregrine_gtk_dialogs_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(peregrine_gtk_dialogs_test PRIVATE
       FV_FEATURE_RIVERS="${CMAKE_SOURCE_DIR}/port/fvkit/test/data/charleston-rivers.geojson"

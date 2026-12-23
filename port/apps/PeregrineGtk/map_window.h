@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "add_web_layer_window.h"
 #include "attribute_table_window.h"
 #include "data_sources_window.h"
 #include "dialogs.h"
@@ -74,6 +75,7 @@ class MapWindow : public Gtk::ApplicationWindow {
   Gtk::Paned& split() { return split_; }
   /// The dialogs the core opened, or null before the first time each is
   /// shown; a closed one is hidden, not destroyed.
+  AddWebLayerWindow* add_web_layer_window() { return add_web_layer_.get(); }
   FindWindow* find_window() { return find_.get(); }
   FeatureFormWindow* feature_form_window() { return feature_form_.get(); }
   AttributeTableWindow* attribute_table_window() { return attribute_table_.get(); }
@@ -133,6 +135,7 @@ class MapWindow : public Gtk::ApplicationWindow {
   std::unique_ptr<DataSourcesWindow> data_sources_;
   std::unique_ptr<LayersPanel> layers_;
   std::unique_ptr<FindWindow> find_;
+  std::unique_ptr<AddWebLayerWindow> add_web_layer_;
   std::unique_ptr<FeatureFormWindow> feature_form_;
   std::unique_ptr<AttributeTableWindow> attribute_table_;
   std::unique_ptr<LayerStyleWindow> layer_style_;

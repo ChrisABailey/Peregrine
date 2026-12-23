@@ -29,6 +29,7 @@ layers panel, the feature-layer dialogs and the route profile.
 | `properties_window.{h,cpp}` | `PropertiesWindow.swift` |
 | `query_builder_panel.{h,cpp}` | `QueryBuilderPanel.swift` |
 | `find_window.{h,cpp}` | `FindWindow.swift` |
+| `add_web_layer_window.{h,cpp}` | `AddWebLayerWindow.swift` |
 | `feature_form_window.{h,cpp}` | `FeatureFormWindow.swift` |
 | `attribute_table_window.{h,cpp}` | `AttributeTableWindow.swift` |
 | `layer_style_window.{h,cpp}` | `LayerStyleWindow.swift` |
@@ -82,6 +83,7 @@ Layer Fields) and adds the Feature Layer menu.
 | `peregrine_gtk_test` (gtest) | every command in DeskKit's menu bar has one menu item and one action; shortcuts map to GTK accelerators, and a bare key (an arrow) is not one; actions follow the commands' enabled and checked state; the menus rebuild when a catalog with data opens; every icon the macOS toolbar draws has a symbolic icon; GDK keys map to the core's key codes; the frame placement is a transform every GSK renderer draws |
 | `peregrine_gtk.dialogs` (gtest under its own Xvfb) | a choice dialog returns its button from a nested main loop, and closing it is the cancel; the save prompt's buttons map to the host's answers; a file request's filters reach the file dialog; Map Data Sources on `testdata/` creates the catalog, lists the folder, generates coverage behind the progress dialog and draws. On the rivers sample: the title names the file; the layers panel lists the stack and hides a layer; the Sources view groups a layer under its file, collapses, hides a source and opens the layer's Properties from its menu; the table filters, selects and opens the form, which refuses a bad value and applies a good one; Properties opens at Symbology for Layer Style…, classifies graduated, sets a label on the Labels tab and applies; at Fields for Layer Fields…, adds a field and asks before dropping one; the General tab refuses a scale range that never draws, then renames the layer and sets its range; the Display tab sets opacity and a hyperlink field and the Selection tab refuses a bad width, then applies its own colour; the Definition Query tab builds a clause, verifies it, and splits a typed expression into clauses; Style This Feature… takes the style tabs away and Layer Style… takes them back; Go To / Find lists results under group headings, steps the selection over a heading and goes to a coordinate on Enter; New Layer creates and opens a GeoPackage; the options window marks its model dirty and discards it on close; the profile window shows its message without a route; every mapped icon is in the icon theme |
 | `peregrine_gtk.dialogs`, `PackagesTest` | the shipped packages load; the C example's SVG art is on its toolbar buttons and layer row; Return finishes and Escape cancels a path in the Python example (skipped without the Python bridge); art that does not read falls back to the label |
+| `peregrine_gtk.dialogs`, `WebLayersWindowTest` | over a fake service, without the network: Add Web Layer lists the layers, adds the ticked one and remembers the service; errors show in the status line; closing stops a listing |
 | `peregrine_gtk.shot_empty_catalog` | `--shot` writes a PNG and the status line reports the empty catalog |
 | `peregrine_gtk.shot_testdata` | a catalog built from `testdata/` opens at `--center` on the orthophoto, the status line names it, GEOTRANS finds its datum tables, and the PNG holds the picture; `--run overlay.toggle.peregrine.osm.overlay` draws over it |
 | `peregrine_gtk.installed_shot` | the same, from a copy installed into a scratch prefix with `MSPCCS_DATA` unset: the installed app finds the datum tables installed beside it |
@@ -200,7 +202,7 @@ calls (`MapCanvas::SetHeld`) and keeps painting the last frame.
 
 Each window is shown when the host's tick asks for it (`options_requested`,
 `layers_requested`, `form_requested`, `table_requested`, `style_requested`,
-`fields_requested`, `new_layer_requested`, `profile_requested`,
+`fields_requested`, `new_layer_requested`, `profile_requested`, `web_requested`,
 `properties_requested`, `find_requested`), is created
 the first time and reloaded after, and hides rather than closes. Closing one
 closes its model in the host (`CloseFeatureForm`, `CloseOptions`…), so the
@@ -257,6 +259,12 @@ a control re-reads the model after each edit.
   (on by default, kept for the session). Typing searches after 200 ms; Enter
   searches and goes to a single answer; Down moves into the list; activating
   a row or Go To moves the map there.
+- **Overlay ▸ Add Web Layer…** (`AddWebLayerWindow`): an OGC API – Features or
+  Esri FeatureServer/MapServer URL, with the services added before in the
+  field's menu; Connect lists the layers (the core's worker, picked up in the
+  tick) and Add opens the ticked ones. A double-click adds one layer. Hiding
+  the window stops a listing. The command is enabled only when the
+  `peregrine.web` package is loaded, which needs libcurl at build time.
 - **Route elevation profile** (`ProfileWindow`): the chart the host lays out,
   drawn with cairo, with a cursor readout and the summary line.
 

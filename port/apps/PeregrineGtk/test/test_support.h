@@ -19,6 +19,8 @@
 #include <string>
 #include <thread>
 
+#include "fvkit/feature/feature_source.h"
+
 namespace peregrine {
 namespace test {
 
@@ -76,6 +78,10 @@ class DisplayTest : public ::testing::Test {
 
   void SetUp() override {
     if (!have_display_) GTEST_SKIP() << "no display; run under xvfb-run";
+    // Feature sources are process-wide and outlive the window that loaded them:
+    // left in place, the web package fails to load again and claims https:// URLs
+    // ahead of a test's fake service.
+    fv::UnregisterFeatureSource("peregrine.web.services");
   }
 
   static inline bool initialised_ = false;

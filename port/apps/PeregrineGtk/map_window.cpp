@@ -238,6 +238,11 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
   if (t.layers_hide_requested && host_->TakeLayersHideRequest()) SetLayersShown(false);
   if (t.layers_changed && layers_->get_visible()) layers_->Reload();
   if (t.find_requested && host_->TakeFindRequest()) ShowFind();
+  if (t.web_requested && host_->TakeAddWebLayerRequest()) {
+    ShowPanel(add_web_layer_, [this] { return std::make_unique<AddWebLayerWindow>(*host_, *this); });
+    add_web_layer_->FocusField();
+  }
+  if (t.web_changed && add_web_layer_) add_web_layer_->Reload();
   if (t.form_requested && host_->TakeFeatureFormRequest())
     ShowPanel(feature_form_, [this] { return std::make_unique<FeatureFormWindow>(*host_, *this); });
   if (t.table_requested && host_->TakeAttributeTableRequest())
