@@ -316,6 +316,10 @@ class Desk : public IOwnshipProvider {
   bool JobFinished() const;
   /// Cancels the catalog build, ENC import or OSM tile build in progress.
   void CancelCatalogBuild();
+  /// Starts `GenerateCoverage` when the open catalog file has data sources but
+  /// no coverage, as after `Catalog::Open` upgraded an older format. The camera
+  /// stays where it is moved meanwhile. Ok without starting anything otherwise.
+  Status RescanIfEmptied();
   /// Picks up a finished job. A finished build refreshes the catalog's
   /// groups, recentres if the catalog had no map data before, and shows the
   /// build's summary; unless it was cancelled it then starts an OSM tile
@@ -1018,6 +1022,8 @@ class Desk : public IOwnshipProvider {
   double symbol_scale_ = 1.0;
   std::unique_ptr<CatalogBuild> build_;
   bool build_had_data_ = false;
+  /// Where the camera was when `RescanIfEmptied` started the build.
+  std::optional<view::Viewport> rescan_view_;
   std::unique_ptr<EncImportJob> enc_import_;
   std::unique_ptr<OsmTileBuild> osm_tiles_;
   int osm_tiles_landed_ = 0;  ///< sets of the running tile build already refreshed

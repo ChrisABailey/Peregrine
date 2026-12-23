@@ -903,6 +903,11 @@ std::string DeskHost::OpenCatalog(const std::string& path) {
   }
   FV_LOG_INFO("catalog opened: " << path);
   SetShellState("last_catalog", path);
+  s = impl_->desk->RescanIfEmptied();
+  if (!s.ok()) {
+    FV_LOG_WARNING("catalog " << path << " has no coverage: " << s.message);
+    impl_->shell.ShowNotice("The map catalog needs Generate Coverage: " + s.message);
+  }
   if (impl_->desk->CurrentGroup() != nullptr) return Execute("map.recenter");
   return std::string();
 }

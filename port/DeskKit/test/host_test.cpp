@@ -546,6 +546,62 @@ TEST_F(DeskHostStub, ACatalogBuildReportsProgressThroughTick) {
   h->SetRequestHandler(nullptr, nullptr);
 }
 
+// A format upgrade drops the coverage and keeps the sources; so does this.
+TEST_F(DeskHostStub, ACatalogWithoutItsCoverageIsRescannedWhenOpened) {
+  Scratch dir;
+  EmptyIni ini(dir);
+  const std::string root = dir.Path("data");
+  std::filesystem::create_directories(root + "/rpf");
+  const std::string path = dir.Path("old.sqlite");
+  {
+    fv::Catalog cat;
+    int64_t id = 0;
+    ASSERT_TRUE(cat.Open(path).ok());
+    ASSERT_TRUE(cat.AddDataSource(root + "/rpf", "cadrg", 0, &id).ok());
+  }
+  const auto finish = [](HostRef& h) {
+    for (int i = 0; i < 2000 && h->JobActive(); ++i) {
+      h->Tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  };
+  {
+    HostRef h;
+    h->Resize(400, 300, 1.0, 0.25);
+    ASSERT_EQ(h->OpenCatalog(path), "");
+    EXPECT_TRUE(h->JobActive());
+    // The camera a launch restores is not lost to the finished scan.
+    h->GoTo(32.5, -80.5, 5e5);
+    finish(h);
+    ASSERT_FALSE(h->JobActive());
+    EXPECT_EQ(h->TakeNotice(), "Catalogued 3 frames from 1 source.");
+    EXPECT_NEAR(h->CenterLat(), 32.5, 1e-9);
+    EXPECT_NEAR(h->CenterLon(), -80.5, 1e-9);
+  }
+  {
+    // Its coverage is back: nothing to do on the next launch.
+    HostRef h;
+    ASSERT_EQ(h->OpenCatalog(path), "");
+    EXPECT_FALSE(h->JobActive());
+  }
+  {
+    fv::Catalog cat;
+    std::vector<fv::DataSourceRow> rows;
+    int64_t id = 0;
+    ASSERT_TRUE(cat.Open(path).ok());
+    ASSERT_TRUE(cat.DataSources(&rows).ok());
+    for (const auto& r : rows) ASSERT_TRUE(cat.RemoveDataSource(r.id).ok());
+    ASSERT_TRUE(cat.AddDataSource(root + "/rpf", "cadrg", 0, &id).ok());
+  }
+  // An unmounted volume keeps its place in the list and is named.
+  std::filesystem::remove_all(root);
+  HostRef h;
+  ASSERT_EQ(h->OpenCatalog(path), "");
+  EXPECT_FALSE(h->JobActive());
+  EXPECT_NE(h->TakeNotice().find("cannot reach " + root), std::string::npos);
+  EXPECT_EQ(h->ScanRootCount(), 1);
+}
+
 // MARK: Overlay drawing
 
 /// Four drawable series over the same degree square at 1:4M, 1:2M, 1:1M and
