@@ -21,5 +21,11 @@ endif()
 
 set(APP ${STAGE}/bin/peregrine-gtk)
 set(GEOTRANS "")
-set(WORK ${WORK}/run)
+set(BASE ${WORK})
+set(WORK ${BASE}/run)
 include(${CMAKE_CURRENT_LIST_DIR}/shot_testdata.cmake)
+
+# The first launch of the installed app draws the installed base map.
+set(BASEMAP ${STAGE}/share/peregrine/basemap/tiros3)
+set(WORK ${BASE}/first_launch)
+include(${CMAKE_CURRENT_LIST_DIR}/first_launch_test.cmake)

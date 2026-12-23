@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "main_menu.h"
+#include "package_icon.h"
 
 namespace peregrine {
 
@@ -215,8 +216,7 @@ Gtk::Widget* LayersPanel::MakeLayerRow(int row, bool indented, int drag_value) {
   });
   box->append(*visible);
 
-  const std::string icon = IconNameFor(host_.LayerIcon(row));
-  if (!icon.empty()) box->append(*Gtk::make_managed<Gtk::Image>(icon));
+  if (Gtk::Widget* icon = MakeIcon(host_.LayerIcon(row))) box->append(*icon);
   auto* name = Gtk::make_managed<Gtk::Label>(host_.LayerName(row) + (host_.LayerDirty(row) ? " •" : ""));
   name->set_xalign(0);
   name->set_hexpand(true);
@@ -273,8 +273,7 @@ Gtk::Widget* LayersPanel::MakeSourceRow(int source, int drag_value) {
   });
   box->append(*visible);
 
-  const std::string icon = IconNameFor(host_.SourceIcon(source));
-  if (!icon.empty()) box->append(*Gtk::make_managed<Gtk::Image>(icon));
+  if (Gtk::Widget* icon = MakeIcon(host_.SourceIcon(source))) box->append(*icon);
   auto* name = Gtk::make_managed<Gtk::Label>(host_.SourceName(source) + (host_.SourceDirty(source) ? " •" : ""));
   name->set_xalign(0);
   name->set_hexpand(true);

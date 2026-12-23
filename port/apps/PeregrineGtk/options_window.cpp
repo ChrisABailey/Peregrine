@@ -17,6 +17,14 @@
 namespace peregrine {
 namespace {
 
+const char* TitleOf(int kind) {
+  switch (kind) {
+    case fv::desk::kOptionsMap: return "Map Options";
+    case fv::desk::kOptionsFeed: return "Moving Map Feed";
+    default: return "Overlay Options";
+  }
+}
+
 /// "#RRGGBBAA" for a colour.
 std::string ColorText(const Gdk::RGBA& c) {
   const auto byte = [](double v) { return static_cast<int>(std::clamp(std::lround(v * 255), 0L, 255L)); };
@@ -42,7 +50,7 @@ Gdk::RGBA ColorOf(const std::string& text) {
 
 OptionsWindow::OptionsWindow(fv::desk::DeskHost& host, int kind, Gtk::Window& parent)
     : host_(host), kind_(kind) {
-  set_title(kind == fv::desk::kOptionsMap ? "Map Options" : "Overlay Options");
+  set_title(TitleOf(kind));
   set_transient_for(parent);
   set_default_size(680, 480);
   set_size_request(520, 320);
@@ -244,6 +252,8 @@ Gtk::Widget* OptionsWindow::MakeControl(const fv::desk::HostOptionsField& f, int
         spin->set_increments(1, 10);
         spin->set_digits(0);
         spin->set_numeric(true);
+        // GTK sizes the entry a little short of the widest value.
+        spin->set_width_chars(static_cast<int>(std::to_string(std::lround(f.max)).size()) + 1);
         spin->set_halign(Gtk::Align::START);
         spin->signal_value_changed().connect([this, key, spin] {
           if (!loading_) Set(key, std::to_string(spin->get_value_as_int()));

@@ -9,6 +9,7 @@
 #include <cctype>
 #include <filesystem>
 #include <map>
+#include <sstream>
 #include <system_error>
 
 #include "fvkit/catalog/catalog.h"
@@ -211,6 +212,64 @@ std::vector<ScanStep> PlanScan(const std::string& root, const std::vector<ScanFo
       for (const std::string& db : FindVpfDatabases(dir)) steps.push_back(ScanStep{"vpf", {db}});
   }
   return steps;
+}
+
+Status PrepareDefaultCatalog(const std::string& path, const std::string& basemap) {
+  std::error_code ec;
+  const fs::path parent = fs::path(path).parent_path();
+  if (!parent.empty()) fs::create_directories(parent, ec);
+  if (ec) return Status::Error(kIoError, "cannot create " + parent.string() + ": " + ec.message());
+  Catalog cat;
+  Status s = cat.Open(path);
+  if (!s.ok() || basemap.empty()) return s;
+
+  std::string old;
+  if (!cat.Meta(kBasemapMetaKey, &old).ok()) old.clear();
+  if (!old.empty() && IsDir(old)) return Status::Ok();
+
+  std::vector<DataSourceRow> sources;
+  s = cat.DataSources(&sources);
+  if (!s.ok()) return s;
+  std::string saved;
+  std::vector<std::string> roots;
+  if (cat.Meta(kScanRootsMetaKey, &saved).ok()) {
+    std::istringstream lines(saved);
+    for (std::string line; std::getline(lines, line);)
+      if (!line.empty()) roots.push_back(line);
+  } else {
+    std::vector<std::pair<std::string, std::string>> paths;
+    for (const DataSourceRow& r : sources) paths.emplace_back(r.path, r.format);
+    roots = RootsFromSources(paths);
+  }
+  if (!old.empty()) {
+    // The user took the old one off the list: a new one is not wanted either.
+    const auto it = std::find(roots.begin(), roots.end(), old);
+    if (it == roots.end()) return Status::Ok();
+    roots.erase(it);
+    for (const DataSourceRow& r : sources) {
+      if (PathWithin(r.path, old)) s = cat.RemoveDataSource(r.id);
+      if (!s.ok()) return s;
+    }
+  }
+  const std::string root = AbsolutePath(basemap);
+  const bool listed = std::any_of(roots.begin(), roots.end(),
+                                  [&](const std::string& r) { return ScanReaches(r, root); });
+  if (!listed) {
+    for (const ScanStep& step : PlanScan(root)) {
+      int64_t id = 0;
+      int frames = 0;
+      s = cat.AddDataSource(step.dirs.front(), step.format, 0, &id);
+      if (s.ok()) s = cat.Scan(id, &frames);
+      if (!s.ok()) return s;
+    }
+    roots.push_back(root);
+    std::sort(roots.begin(), roots.end());
+  }
+  std::string text;
+  for (const std::string& r : roots) text += r + "\n";
+  s = cat.SetMeta(kScanRootsMetaKey, text);
+  // Last, so an interrupted scan is run again on the next launch.
+  return s.ok() ? cat.SetMeta(kBasemapMetaKey, root) : s;
 }
 
 CatalogBuild::CatalogBuild(std::string catalog_path, std::vector<ScanStep> steps,

@@ -5,6 +5,9 @@
 
 #include "map_window.h"
 
+#include "app_paths.h"
+#include "package_icon.h"
+
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -89,9 +92,16 @@ MapWindow::MapWindow()
       canvas_(*host_),
       menus_(*host_, [this](const std::string& id) { Execute(id); }) {
   host_->SetPropertiesTabs(true);
+  host_->SetAppDataDir(AppDataDirectory());
   const std::string settings_error = host_->LoadSettings(std::string());
   const std::string log_error = host_->StartLog(std::string(), kAppVersion);
   if (!log_error.empty()) std::cerr << "Peregrine: no log file: " << log_error << "\n";
+  // Overlay packages: those shipped with the app, then the user's. The version
+  // is left out, which skips each package's minimum-version check.
+  host_->LoadPackages(SystemPackagesDirectory(), std::string(), std::string());
+  // The user's tools.json: tools added to or hidden from the Tools menu.
+  const std::string tools_error = host_->LoadToolConfig(std::string());
+  if (!tools_error.empty()) std::cerr << "Peregrine: " << tools_error << "\n";
   InstallCss();
   set_title("Peregrine");
   set_default_size(1100, 750);
@@ -191,6 +201,19 @@ bool MapWindow::OpenCatalog(const std::string& path) {
   return true;
 }
 
+void MapWindow::OpenStartupCatalog() {
+  const std::string error = host_->OpenStartupCatalog(std::string());
+  CatalogDidChange();
+  RefreshStatus();
+  if (!error.empty()) PresentError("Could not open the map catalog", error);
+}
+
+void MapWindow::SaveView() {
+  host_->RememberView();
+  const std::string error = host_->SaveUserSettings();
+  if (!error.empty()) std::cerr << "Peregrine: settings not saved: " << error << "\n";
+}
+
 /// Remembers the catalog's name for the title.
 void MapWindow::CatalogDidChange() {
   const std::string path = host_->CatalogPath();
@@ -216,8 +239,8 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
   if (t.job_changed) UpdateJob();
   if (t.options_requested) {
     const int kind = host_->TakeOptionsRequest();
-    if (kind == fv::desk::kOptionsMap || kind == fv::desk::kOptionsOverlay) {
-      ShowPanel(kind == fv::desk::kOptionsMap ? map_options_ : overlay_options_,
+    if (kind >= 0 && kind < static_cast<int>(options_.size())) {
+      ShowPanel(options_[static_cast<size_t>(kind)],
                 [this, kind] { return std::make_unique<OptionsWindow>(*host_, kind, *this); });
     }
   }
@@ -225,10 +248,18 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
   if (t.profile_requested && host_->TakeRouteProfileRequest())
     ShowPanel(profile_, [this] { return std::make_unique<ProfileWindow>(*host_, *this); });
   if (t.profile_changed && profile_ && profile_->get_visible()) profile_->Reload();
+  if (t.ownship_requested && host_->TakeOwnshipRequest())
+    ShowPanel(ownship_, [this] { return std::make_unique<OwnshipWindow>(*host_, *this); });
+  if (t.ownship_changed && ownship_ && ownship_->get_visible()) ownship_->Reload();
   if (t.layers_requested && host_->TakeLayersRequest()) SetLayersShown(true);
   if (t.layers_hide_requested && host_->TakeLayersHideRequest()) SetLayersShown(false);
   if (t.layers_changed && layers_->get_visible()) layers_->Reload();
   if (t.find_requested && host_->TakeFindRequest()) ShowFind();
+  if (t.web_requested && host_->TakeAddWebLayerRequest()) {
+    ShowPanel(add_web_layer_, [this] { return std::make_unique<AddWebLayerWindow>(*host_, *this); });
+    add_web_layer_->FocusField();
+  }
+  if (t.web_changed && add_web_layer_) add_web_layer_->Reload();
   if (t.form_requested && host_->TakeFeatureFormRequest())
     ShowPanel(feature_form_, [this] { return std::make_unique<FeatureFormWindow>(*host_, *this); });
   if (t.table_requested && host_->TakeAttributeTableRequest())
@@ -239,6 +270,8 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
     ShowPanel(new_layer_, [this] { return std::make_unique<NewLayerWindow>(*host_, *this); });
   if (t.properties_requested && host_->TakeLayerPropertiesRequest())
     ShowPanel(properties_, [this] { return std::make_unique<PropertiesWindow>(*host_, *this); });
+  if (t.overlay_manager_requested && host_->TakeOverlayManagerRequest())
+    PresentNotice("The Overlay Manager window is not available on Linux yet.");
   if (t.features_changed) FeaturesDidChange();
   if (t.new_frame || t.redraw || t.status_changed || t.catalog_changed || t.job_changed)
     menus_.Refresh();
@@ -370,7 +403,6 @@ void MapWindow::RebuildToolbar() {
   if (menus_.toolbar() == toolbar_items_ && toolbar_.get_first_child() != nullptr) return;
   toolbar_items_ = menus_.toolbar();
   while (Gtk::Widget* child = toolbar_.get_first_child()) toolbar_.remove(*child);
-  auto theme = Gtk::IconTheme::get_for_display(get_display());
   for (const ToolbarItem& item : toolbar_items_) {
     if (item.command.empty()) {
       auto* gap = Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL);
@@ -380,9 +412,12 @@ void MapWindow::RebuildToolbar() {
     }
     Gtk::Button* button = item.checkable ? Gtk::make_managed<Gtk::ToggleButton>()
                                          : Gtk::make_managed<Gtk::Button>();
-    const std::string icon = IconNameFor(item.icon);
-    if (!icon.empty() && theme->has_icon(icon)) button->set_icon_name(icon);
-    else button->set_label(item.label);
+    if (Gtk::Widget* icon = MakeIcon(item.icon)) {
+      button->set_child(*icon);
+      button->add_css_class("image-button");
+    } else {
+      button->set_label(item.label);
+    }
     button->set_tooltip_text(item.label);
     button->set_action_name(item.action);
     button->set_focus_on_click(false);

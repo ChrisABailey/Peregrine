@@ -8,10 +8,12 @@
 
 #include <gtkmm.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "add_web_layer_window.h"
 #include "attribute_table_window.h"
 #include "data_sources_window.h"
 #include "dialogs.h"
@@ -25,6 +27,7 @@
 #include "map_canvas.h"
 #include "new_layer_window.h"
 #include "options_window.h"
+#include "ownship_window.h"
 #include "profile_window.h"
 
 namespace peregrine {
@@ -49,6 +52,11 @@ class MapWindow : public Gtk::ApplicationWindow {
 
   /// Opens a catalog; on failure shows the error and keeps the current one.
   bool OpenCatalog(const std::string& path);
+  /// Opens the last catalog at the last view, or the default one, which the
+  /// first launch creates; shows the error.
+  void OpenStartupCatalog();
+  /// Saves the camera for the next launch.
+  void SaveView();
   /// Moves the camera; a `scale` of 0 keeps the current one.
   void GoTo(double lat, double lon, double scale);
   void RefreshStatus();
@@ -74,6 +82,7 @@ class MapWindow : public Gtk::ApplicationWindow {
   Gtk::Paned& split() { return split_; }
   /// The dialogs the core opened, or null before the first time each is
   /// shown; a closed one is hidden, not destroyed.
+  AddWebLayerWindow* add_web_layer_window() { return add_web_layer_.get(); }
   FindWindow* find_window() { return find_.get(); }
   FeatureFormWindow* feature_form_window() { return feature_form_.get(); }
   AttributeTableWindow* attribute_table_window() { return attribute_table_.get(); }
@@ -81,8 +90,9 @@ class MapWindow : public Gtk::ApplicationWindow {
   PropertiesWindow* properties_window() { return properties_.get(); }
   NewLayerWindow* new_layer_window() { return new_layer_.get(); }
   ProfileWindow* profile_window() { return profile_.get(); }
+  OwnshipWindow* ownship_window() { return ownship_.get(); }
   /// The options window of `kind` (a `fv::desk::HostOptionsKind`), or null.
-  OptionsWindow* options_window(int kind) { return kind == 0 ? map_options_.get() : overlay_options_.get(); }
+  OptionsWindow* options_window(int kind) { return options_.at(static_cast<size_t>(kind)).get(); }
   /// The progress dialog of a running job, or null.
   JobDialog* job_dialog() { return job_dialog_.get(); }
   /// Renders the current view and writes the window's content (map and
@@ -133,14 +143,16 @@ class MapWindow : public Gtk::ApplicationWindow {
   std::unique_ptr<DataSourcesWindow> data_sources_;
   std::unique_ptr<LayersPanel> layers_;
   std::unique_ptr<FindWindow> find_;
+  std::unique_ptr<AddWebLayerWindow> add_web_layer_;
   std::unique_ptr<FeatureFormWindow> feature_form_;
   std::unique_ptr<AttributeTableWindow> attribute_table_;
   std::unique_ptr<LayerStyleWindow> layer_style_;
   std::unique_ptr<PropertiesWindow> properties_;
   std::unique_ptr<NewLayerWindow> new_layer_;
   std::unique_ptr<ProfileWindow> profile_;
-  std::unique_ptr<OptionsWindow> map_options_;
-  std::unique_ptr<OptionsWindow> overlay_options_;
+  std::unique_ptr<OwnshipWindow> ownship_;
+  /// By `fv::desk::HostOptionsKind`.
+  std::array<std::unique_ptr<OptionsWindow>, 3> options_;
 };
 
 }  // namespace peregrine

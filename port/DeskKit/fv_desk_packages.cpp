@@ -194,11 +194,6 @@ bool HasSymlink(const fs::path& root) {
   return false;
 }
 
-[[maybe_unused]] const char* Env(const char* name) {
-  const char* v = std::getenv(name);
-  return v != nullptr && *v != '\0' ? v : nullptr;
-}
-
 }  // namespace
 
 // MARK: Manifest
@@ -1003,16 +998,8 @@ Status PackageManager::Remove(const std::string& id) {
 }
 
 std::string DefaultUserPackageDir() {
-#if defined(_WIN32) || defined(__APPLE__)
-  const std::string settings = DefaultUserSettingsPath();
-  if (settings.empty()) return std::string();
-  return (fs::path(settings).parent_path() / "packages").string();
-#else
-  if (const char* xdg = Env("XDG_DATA_HOME")) return (fs::path(xdg) / "peregrine" / "packages").string();
-  if (const char* home = Env("HOME"))
-    return (fs::path(home) / ".local" / "share" / "peregrine" / "packages").string();
-  return std::string();
-#endif
+  const std::string data = DefaultUserDataDir();
+  return data.empty() ? data : (fs::path(data) / "packages").string();
 }
 
 }  // namespace desk

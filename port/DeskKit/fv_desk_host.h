@@ -266,6 +266,14 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   /// Opens a catalog database and centres the view on its data. Returns an
   /// empty string on success, else the error message.
   std::string OpenCatalog(const std::string& path);
+  /// Opens the catalog a launch without one named starts with, at the last
+  /// view: `LastCatalog()`, else the user's default catalog, which is created
+  /// on first use with the base map shipped in the app data (`SetAppDataDir`).
+  /// `default_path` is "" for `DefaultCatalogPath()`. When the last catalog is
+  /// missing or does not open, the default one opens in its place and the
+  /// message says so. Call after LoadSettings. Returns the first error
+  /// message, or "".
+  std::string OpenStartupCatalog(const std::string& default_path);
   std::string CatalogPath() const;
   /// The file name the window title shows: the current overlay's, else the
   /// topmost file overlay's; "unnamed.<ext>" before a first save; empty when
@@ -978,8 +986,8 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   /// are saved to that file, unless it exists and would not read. Returns the
   /// first error message, or "".
   std::string LoadSettings(const std::string& user_settings_path);
-  /// The data shipped with the app (`SetAppDataDir`): the datum tables and
-  /// the default OSM style are found there. Call before LoadSettings.
+  /// The data shipped with the app (`SetAppDataDir`): the datum tables, the
+  /// default OSM style and the base map are found there. Call before LoadSettings.
   void SetAppDataDir(const std::string& dir);
 
   // MARK: Shell state

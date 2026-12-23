@@ -64,6 +64,14 @@ class UserSettings {
 /// home directory is known.
 std::string DefaultUserSettingsPath();
 
+/// The user data directory: the settings file's directory on macOS and Windows,
+/// `$XDG_DATA_HOME/peregrine` (else ~/.local/share/peregrine) on Linux. Empty
+/// when no home directory is known. Not created here.
+std::string DefaultUserDataDir();
+
+/// `<DefaultUserDataDir()>/catalog.sqlite`, the catalog a first launch makes.
+std::string DefaultCatalogPath();
+
 /// The user cache directory for data Peregrine can fetch again:
 /// ~/Library/Caches/Peregrine on macOS, `$XDG_CACHE_HOME/peregrine` (else
 /// ~/.cache/peregrine) on Linux, `%LOCALAPPDATA%\Peregrine\cache` on Windows.

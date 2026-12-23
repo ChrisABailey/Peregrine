@@ -217,7 +217,8 @@ TEST(IconNames, CoverTheMacToolbarsIcons) {
   // Toolbar.swift's table: every DeskKit icon the mac app draws.
   for (const char* icon :
        {"zoom_in", "zoom_out", "recenter", "grid", "points", "features", "contour", "tamask",
-        "scalebar", "movingmap", "route", "pencil", "add_point", "edit_point", "delete_point",
+        "scalebar", "movingmap", "course_up", "continuous", "snap_to_road", "trail_dots", "listen",
+        "feed", "ownship", "route", "pencil", "add_point", "edit_point", "delete_point",
         "leg_type", "follow_roads", "follow_roads_bicycle", "avoid_hills", "straight_legs", "labels", "select",
         "draw_line", "draw_area", "add_hole", "finish", "delete_vertex", "delete_hole",
         "delete_feature", "undo", "redo", "elevation_profile", "attribute_table", "layer_style",

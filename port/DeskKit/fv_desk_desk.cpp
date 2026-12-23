@@ -2486,6 +2486,12 @@ void Desk::SettingsLoaded() {
     props->LoadFrom(settings_, m.prefix, &warnings_);
     m.apply(*props);
   }
+  // Not through SetReplayRate, which would save a peregrine.ini value as the user's.
+  const double rate = settings_.GetDouble(kPlaybackRateKey, 1.0);
+  if (rate > 0.0 && rate != replay_clock_.rate) {
+    replay_clock_.rate = rate;
+    ++clock_generation_;
+  }
   ++map_style_gen_;
   shell_.RequestInvalidate();
 }

@@ -21,6 +21,7 @@
 #include <set>
 
 #include "fv_desk_base_map.h"
+#include "fv_desk_catalog_build.h"
 #include "fv_desk_desk.h"
 #include "fv_desk_format.h"
 #include "fv_desk_enc_import.h"
@@ -656,6 +657,32 @@ std::string DeskHost::OpenCatalog(const std::string& path) {
   SetShellState("last_catalog", path);
   if (impl_->desk->CurrentGroup() != nullptr) return Execute("map.recenter");
   return std::string();
+}
+
+std::string DeskHost::OpenStartupCatalog(const std::string& default_path) {
+  const std::string fallback = default_path.empty() ? DefaultCatalogPath() : default_path;
+  const std::string last = LastCatalog();
+  std::string error;
+  std::error_code ec;
+  if (!last.empty() && last != fallback) {
+    if (std::filesystem::exists(last, ec)) {
+      error = OpenCatalog(last);
+      if (error.empty()) {
+        RestoreView();
+        return error;
+      }
+    } else {
+      error = "The last map catalog is not there: " + last;
+      FV_LOG_WARNING("catalog " << last << " is missing; opening the default");
+    }
+  }
+  if (fallback.empty()) return error;
+  const Status s = PrepareDefaultCatalog(fallback, DefaultBasemapDir());
+  if (!s.ok()) FV_LOG_ERROR("default catalog " << fallback << ": " << s.message);
+  const std::string opened = OpenCatalog(fallback);
+  if (opened.empty() && last == fallback) RestoreView();
+  if (!error.empty()) return error;
+  return s.ok() ? opened : s.message;
 }
 
 std::string DeskHost::CatalogPath() const { return impl_->desk->catalog_path(); }

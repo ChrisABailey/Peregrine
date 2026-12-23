@@ -662,8 +662,8 @@ class Desk : public IOwnshipProvider {
   Status ApplyMapOptions(OptionsModel& model);
   /// Adds the options of a map group, replacing any source for the same group.
   void RegisterMapOptions(MapOptionsSource source);
-  /// Pushes the settings' map options into the renderers and bumps
-  /// `MapStyleGeneration()`. Call after loading or replacing the settings.
+  /// Pushes the settings' map options into the renderers, takes the saved
+  /// playback rate and bumps `MapStyleGeneration()`. Call after loading or replacing the settings.
   void SettingsLoaded();
   /// Changes whenever map options change what a base map looks like.
   uint64_t MapStyleGeneration() const { return map_style_gen_; }

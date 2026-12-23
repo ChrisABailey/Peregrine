@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "fvkit/geo.h"
+
 namespace fv {
 namespace desk {
 
@@ -101,6 +103,17 @@ struct BuildProgress {
   bool finished = false;
   bool cancelled = false;
 };
+
+/// The catalog meta key holding the base map `PrepareDefaultCatalog` last added.
+inline constexpr char kBasemapMetaKey[] = "basemap_dir";
+
+/// Makes the catalog at `path` ready for a first launch: creates it, with its
+/// directory, when it does not exist, and catalogues the map data in `basemap`
+/// ("" for none, which leaves a new catalog empty). `basemap` is added once,
+/// so one the user takes off the list stays off; it is added again, in the old
+/// one's place, only when the old one is gone from disk. Scans on the calling
+/// thread, so `basemap` is meant to be small.
+Status PrepareDefaultCatalog(const std::string& path, const std::string& basemap);
 
 class CatalogBuild {
  public:

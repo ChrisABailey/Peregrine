@@ -760,6 +760,40 @@ TEST_F(DeskHostStub, ShellStateSurvivesARelaunchInTheUserSettingsFile) {
   EXPECT_NEAR(next->ScaleDenom(), 5e5, 1.0);
 }
 
+TEST_F(DeskHostStub, ALaunchOpensTheLastCatalogElseTheDefaultOne) {
+  Scratch dir;
+  EmptyIni ini(dir);
+  const std::string settings = dir.Path("user-settings.json");
+  const std::string fallback = dir.Path("data/catalog.sqlite");
+  const std::string mine = MakeCatalog(dir);
+  {
+    HostRef h;
+    ASSERT_EQ(h->LoadSettings(settings), "");
+    h->Resize(400, 300, 1.0, 0.25);
+    EXPECT_EQ(h->OpenStartupCatalog(fallback), "");
+    EXPECT_EQ(h->CatalogPath(), fallback);  // made on the first launch
+    ASSERT_EQ(h->OpenCatalog(mine), "");
+    h->GoTo(32.5, -80.5, 5e5);
+    h->RememberView();
+    EXPECT_EQ(h->SaveUserSettings(), "");
+  }
+  {
+    HostRef h;
+    ASSERT_EQ(h->LoadSettings(settings), "");
+    h->Resize(400, 300, 1.0, 0.25);
+    EXPECT_EQ(h->OpenStartupCatalog(fallback), "");
+    EXPECT_EQ(h->CatalogPath(), mine);
+    EXPECT_NEAR(h->CenterLat(), 32.5, 1e-6);
+    EXPECT_NEAR(h->ScaleDenom(), 5e5, 1.0);
+  }
+  std::filesystem::remove(mine);
+  HostRef h;
+  ASSERT_EQ(h->LoadSettings(settings), "");
+  EXPECT_NE(h->OpenStartupCatalog(fallback).find(mine), std::string::npos);
+  EXPECT_EQ(h->CatalogPath(), fallback);
+  EXPECT_EQ(h->LastCatalog(), fallback);  // reported once
+}
+
 TEST(DeskHost, AnUnreadableUserSettingsFileIsNeverOverwritten) {
   Scratch dir;
   EmptyIni ini(dir);

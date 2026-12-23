@@ -13,3 +13,5 @@ Terminal=false
 Categories=Education;Science;Geography;GTK;
 Keywords=map;chart;GIS;GeoTIFF;DTED;CADRG;OpenStreetMap;
 StartupNotify=true
+# The window class GTK sets on X11; a desktop groups the window with this entry by it.
+StartupWMClass=peregrine-gtk

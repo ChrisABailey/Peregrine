@@ -16,6 +16,8 @@ if(NOT GTKMM4_FOUND)
 endif()
 
 set(PEREGRINE_GTK_WINDOWS
+  add_web_layer_window.cpp
+  app_paths.cpp
   attribute_table_window.cpp
   data_sources_window.cpp
   dialogs.cpp
@@ -31,28 +33,74 @@ set(PEREGRINE_GTK_WINDOWS
   map_window.cpp
   new_layer_window.cpp
   options_window.cpp
+  ownship_window.cpp
+  package_icon.cpp
   profile_window.cpp
 )
 add_executable(peregrine-gtk application.cpp main.cpp ${PEREGRINE_GTK_WINDOWS})
-target_link_libraries(peregrine-gtk PRIVATE fv_deskkit PkgConfig::GTKMM4)
-# The core links the frozen libpng 1.2 fork (fv_png) statically. Without this
-# its png_* symbols are exported from the executable and interpose the system
-# libpng16 that GTK loads, which crashes the first PNG GTK reads or writes.
-target_link_options(peregrine-gtk PRIVATE "LINKER:--exclude-libs,ALL")
+# The shared core, not the static DeskKit: a native package links it too, and the
+# app and its packages must share one copy of every process-wide table.
+target_link_libraries(peregrine-gtk PRIVATE peregrine_core PkgConfig::GTKMM4)
 
 # Installation, as the `peregrine` component the root CPack configuration packages:
-# the app, its launcher entry and icon, the GEOTRANS datum tables (MSPCCS_DATA) and
-# the OpenStreetMap style sheets. main.cpp finds the data directory relative to the
-# executable, so the layout works under any prefix.
+# the app, the shared core, the shipped packages, the launcher entry and icon, the
+# GEOTRANS datum tables (MSPCCS_DATA) and the OpenStreetMap style sheets.
+# app_paths.cpp finds the data directory relative to the executable, and the
+# executable its core the same way, so the layout works under any prefix.
 include(GNUInstallDirs)
+# The architecture in a package's platform key (`lib/linux-x86_64`).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  set(_peregrine_arch aarch64)
+else()
+  set(_peregrine_arch x86_64)
+endif()
 set(PEREGRINE_GTK_DATADIR ${CMAKE_INSTALL_DATADIR}/peregrine)
 file(RELATIVE_PATH _peregrine_data_from_bin
   /${CMAKE_INSTALL_BINDIR} /${PEREGRINE_GTK_DATADIR})
-target_compile_definitions(peregrine-gtk PRIVATE
-  PEREGRINE_DATA_FROM_BIN="${_peregrine_data_from_bin}")
+file(RELATIVE_PATH _peregrine_lib_from_bin
+  /${CMAKE_INSTALL_BINDIR} /${CMAKE_INSTALL_LIBDIR}/peregrine)
+file(RELATIVE_PATH _peregrine_packages_from_build
+  ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/packages)
+file(RELATIVE_PATH _peregrine_bridge_from_build
+  ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/port/sdk/python/libperegrine_python.so)
+# The app data as installed under share/peregrine, as links into the source tree, so a
+# build-tree binary finds its datum tables, style sheets and base map too.
+set(PEREGRINE_APP_DATA ${CMAKE_BINARY_DIR}/app-data)
+file(MAKE_DIRECTORY ${PEREGRINE_APP_DATA}/basemap)
+file(CREATE_LINK ${CMAKE_SOURCE_DIR}/fvw_core/PdfLib/sdk/lib ${PEREGRINE_APP_DATA}/geotrans SYMBOLIC)
+file(CREATE_LINK ${CMAKE_SOURCE_DIR}/port/Osm/styles ${PEREGRINE_APP_DATA}/osm-styles SYMBOLIC)
+set(PEREGRINE_BASEMAP ${CMAKE_SOURCE_DIR}/testdata/tiros3)
+if(EXISTS ${PEREGRINE_BASEMAP})
+  file(CREATE_LINK ${PEREGRINE_BASEMAP} ${PEREGRINE_APP_DATA}/basemap/tiros3 SYMBOLIC)
+endif()
+file(RELATIVE_PATH _peregrine_data_from_build ${CMAKE_CURRENT_BINARY_DIR} ${PEREGRINE_APP_DATA})
+set_source_files_properties(app_paths.cpp PROPERTIES COMPILE_DEFINITIONS
+  "PEREGRINE_DATA_FROM_BIN=\"${_peregrine_data_from_bin}\";PEREGRINE_DATA_FROM_BUILD=\"${_peregrine_data_from_build}\";PEREGRINE_PACKAGES_FROM_BUILD=\"${_peregrine_packages_from_build}\";PEREGRINE_BRIDGE_FROM_BUILD=\"${_peregrine_bridge_from_build}\"")
+set_target_properties(peregrine-gtk PROPERTIES
+  INSTALL_RPATH "$ORIGIN/${_peregrine_lib_from_bin}")
 
 install(TARGETS peregrine-gtk RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   COMPONENT peregrine)
+install(TARGETS peregrine_core LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/peregrine
+  COMPONENT peregrine NAMELINK_SKIP)
+# Each shipped package that was built: its files as staged, then the plugin
+# library as a target, which `--strip` and CPack strip.
+foreach(_package "peregrine.osm|osmoverlay|osm_overlay_package"
+                 "peregrine.ais|aistraffic|ais_overlay_package"
+                 "peregrine.web|webfeatures|web_features_package")
+  string(REPLACE "|" ";" _package "${_package}")
+  list(GET _package 0 _id)
+  list(GET _package 1 _library)
+  list(GET _package 2 _staged)
+  if(TARGET ${_library})
+    add_dependencies(peregrine-gtk ${_staged})
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/packages/${_id}
+      DESTINATION ${PEREGRINE_GTK_DATADIR}/packages COMPONENT peregrine
+      PATTERN "*.so" EXCLUDE)
+    install(TARGETS ${_library} LIBRARY COMPONENT peregrine
+      DESTINATION ${PEREGRINE_GTK_DATADIR}/packages/${_id}/lib/linux-${_peregrine_arch})
+  endif()
+endforeach()
 install(FILES data/org.peregrine.Peregrine.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT peregrine)
 install(FILES data/org.peregrine.Peregrine.svg
@@ -63,6 +111,13 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/fvw_core/PdfLib/sdk/lib/
   DESTINATION ${PEREGRINE_GTK_DATADIR}/geotrans COMPONENT peregrine)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/port/Osm/styles/
   DESTINATION ${PEREGRINE_GTK_DATADIR}/osm-styles COMPONENT peregrine)
+# The base map of the catalog the first launch makes: the whole-world levels alone.
+foreach(_level 16km 8km)
+  if(EXISTS ${PEREGRINE_BASEMAP}/topobath/${_level})
+    install(DIRECTORY ${PEREGRINE_BASEMAP}/topobath/${_level}
+      DESTINATION ${PEREGRINE_GTK_DATADIR}/basemap/tiros3/topobath COMPONENT peregrine)
+  endif()
+endforeach()
 install(FILES ${CMAKE_SOURCE_DIR}/COPYING ${CMAKE_SOURCE_DIR}/COPYING.LESSER
   ${CMAKE_SOURCE_DIR}/NOTICE.md
   DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/peregrine COMPONENT peregrine)
@@ -74,25 +129,30 @@ install(FILES ${CMAKE_SOURCE_DIR}/COPYING ${CMAKE_SOURCE_DIR}/COPYING.LESSER
 if(FVW_BUILD_TESTS)
   add_executable(peregrine_gtk_test test/main_menu_test.cpp main_menu.cpp map_canvas.cpp)
   target_include_directories(peregrine_gtk_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(peregrine_gtk_test PRIVATE fv_deskkit PkgConfig::GTKMM4 GTest::gtest_main)
-  target_link_options(peregrine_gtk_test PRIVATE "LINKER:--exclude-libs,ALL")
+  target_link_libraries(peregrine_gtk_test PRIVATE peregrine_core PkgConfig::GTKMM4 GTest::gtest_main)
   gtest_discover_tests(peregrine_gtk_test
     PROPERTIES ENVIRONMENT "FVW_TESTDATA_DIR=${CMAKE_SOURCE_DIR}/testdata")
 
   add_executable(peregrine-gtk-build-catalog test/build_catalog.cpp)
-  target_link_libraries(peregrine-gtk-build-catalog PRIVATE fv_deskkit)
+  target_link_libraries(peregrine-gtk-build-catalog PRIVATE fv_deskkit fv_enc fv_osm)
 
   find_program(XVFB_RUN xvfb-run)
   if(XVFB_RUN)
     # The dialog tests show windows, so the whole binary runs under its own Xvfb.
     add_executable(peregrine_gtk_dialogs_test test/dialogs_test.cpp test/feature_windows_test.cpp
-      ${PEREGRINE_GTK_WINDOWS})
+      test/packages_test.cpp test/web_layers_test.cpp test/ownship_test.cpp ${PEREGRINE_GTK_WINDOWS})
     target_include_directories(peregrine_gtk_dialogs_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(peregrine_gtk_dialogs_test PRIVATE
-      FV_FEATURE_RIVERS="${CMAKE_SOURCE_DIR}/port/fvkit/test/data/charleston-rivers.geojson")
+      FV_FEATURE_RIVERS="${CMAKE_SOURCE_DIR}/port/fvkit/test/data/charleston-rivers.geojson"
+      FV_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+      FV_RANGERINGS_PGPKG="${CMAKE_BINARY_DIR}/port/sdk/examples/rangerings-c/com.example.rangerings.pgpkg"
+      FV_ANALYSIS_PGPKG="${CMAKE_BINARY_DIR}/port/sdk/examples/analysis-py/com.example.analysis.pgpkg")
     target_link_libraries(peregrine_gtk_dialogs_test PRIVATE
-      fv_deskkit PkgConfig::GTKMM4 GTest::gtest_main)
-    target_link_options(peregrine_gtk_dialogs_test PRIVATE "LINKER:--exclude-libs,ALL")
+      peregrine_core PkgConfig::GTKMM4 GTest::gtest_main)
+    add_dependencies(peregrine_gtk_dialogs_test osm_overlay_package rangerings_pgpkg analysis_pgpkg)
+    if(TARGET peregrine_python)
+      add_dependencies(peregrine_gtk_dialogs_test peregrine_python)
+    endif()
     add_test(NAME peregrine_gtk.dialogs
       COMMAND ${XVFB_RUN} -a $<TARGET_FILE:peregrine_gtk_dialogs_test>)
     set_property(TEST peregrine_gtk.dialogs APPEND PROPERTY
@@ -108,6 +168,14 @@ if(FVW_BUILD_TESTS)
         -DXVFB_RUN=${XVFB_RUN}
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/shot_test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/shot_test.cmake)
+    add_test(NAME peregrine_gtk.first_launch
+      COMMAND ${CMAKE_COMMAND}
+        -DAPP=$<TARGET_FILE:peregrine-gtk>
+        -DBASEMAP=${PEREGRINE_BASEMAP}
+        -DXVFB_RUN=${XVFB_RUN}
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/first_launch
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/test/first_launch_test.cmake)
+    set_tests_properties(peregrine_gtk.first_launch PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
     add_test(NAME peregrine_gtk.shot_testdata
       COMMAND ${CMAKE_COMMAND}
         -DAPP=$<TARGET_FILE:peregrine-gtk>
