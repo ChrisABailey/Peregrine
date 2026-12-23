@@ -152,6 +152,7 @@ bool SameValue(const PropertyValue& a, const PropertyValue& b) {
     case PropertyType::kColor:
       return a.color.r == b.color.r && a.color.g == b.color.g &&
              a.color.b == b.color.b && a.color.a == b.color.a;
+    case PropertyType::kAction: return true;
   }
   return false;
 }
@@ -200,6 +201,11 @@ PropertyValue PropertyValue::Path(std::string v) {
   p.s = std::move(v);
   return p;
 }
+PropertyValue PropertyValue::Action() {
+  PropertyValue p;
+  p.type = PropertyType::kAction;
+  return p;
+}
 
 std::string PropertyValue::ToString() const {
   char buf[64];
@@ -222,6 +228,8 @@ std::string PropertyValue::ToString() const {
       std::snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", color.r, color.g,
                     color.b, color.a);
       return buf;
+    case PropertyType::kAction:
+      return std::string();
   }
   return std::string();
 }
@@ -261,6 +269,8 @@ bool PropertyValue::FromString(const std::string& text) {
       return true;
     case PropertyType::kColor:
       return ParseColor(text, &color);
+    case PropertyType::kAction:
+      return true;
   }
   return false;
 }
@@ -312,7 +322,7 @@ Status Properties::LoadFrom(const Settings& settings, const std::string& prefix,
   };
   for (const PropertySpec& spec : Describe()) {
     const std::string full = prefix + spec.key;
-    if (!settings.Has(full)) continue;
+    if (spec.type == PropertyType::kAction || !settings.Has(full)) continue;
     PropertyValue v = spec.default_value;
     v.type = spec.type;
     const std::string raw = settings.GetString(full);
@@ -336,6 +346,7 @@ Status Properties::SaveTo(Settings* settings, const std::string& prefix,
                           bool only_changed) const {
   if (settings == nullptr) return Status::Error(kInvalidArg, "null settings");
   for (const PropertySpec& spec : Describe()) {
+    if (spec.type == PropertyType::kAction) continue;
     PropertyValue v;
     Status s = GetProperty(spec.key, &v);
     if (!s.ok()) return s;
@@ -356,6 +367,7 @@ Status Properties::ResetToDefaults() {
   // invalidate it (the header says the schema is stable), so iterating it
   // directly is safe and is what every implementation does.
   for (const PropertySpec& spec : Describe()) {
+    if (spec.type == PropertyType::kAction) continue;
     Status s = SetProperty(spec.key, spec.default_value);
     if (!s.ok()) return s;
   }

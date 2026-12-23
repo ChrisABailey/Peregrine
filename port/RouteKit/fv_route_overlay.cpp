@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <tuple>
 
 #include "fv_route_edit.h"
 
@@ -311,6 +312,42 @@ void RouteOverlay::SetSelected(std::string label) {
 // The plan
 // ---------------------------------------------------------------------------
 
+void RouteOverlay::SetPlanner(const RoutePlanner* planner) {
+  if (planner == planner_) return;
+  edit_->WaitForDragQuery();
+  planner_ = planner;
+}
+
+RoutePlanOptions RouteOverlay::PlanOptionsFor(RoutePlanOptions options) const {
+  // The document's own profile is the default, so a route saved as a cycle
+  // route replans as one without the caller having to remember. A profile
+  // named on the call wins, exactly as it does in route.py.
+  if (options.profile.empty()) options.profile = doc_.profile();
+  if (options.beach == routing::BeachUse::kProfileDefault) {
+    options.beach = ToBeachUse(doc_.beach());
+  }
+  if (!options.avoid_hills.has_value()) options.avoid_hills = doc_.avoid_hills();
+  return options;
+}
+
+void RouteOverlay::RestorePlan(RoutePlan plan) {
+  ClearRoads();
+  if (plan.legs.empty()) return;
+  plan_ = std::move(plan);
+  has_plan_ = true;
+}
+
+void RouteOverlay::SetDragPreview(RouteDragPreview preview) {
+  preview.pending.resize(preview.legs.size(), true);
+  drag_preview_ = std::move(preview);
+  has_drag_preview_ = true;
+}
+
+void RouteOverlay::ClearDragPreview() {
+  drag_preview_ = RouteDragPreview{};
+  has_drag_preview_ = false;
+}
+
 bool RouteOverlay::FollowRoads(RoutePlanOptions options) {
   wind_marks_.clear();
   ClearDetour();
@@ -321,14 +358,7 @@ bool RouteOverlay::FollowRoads(RoutePlanOptions options) {
     has_plan_ = false;
     return false;
   }
-  // The document's own profile is the default, so a route saved as a cycle
-  // route replans as one without the caller having to remember. A profile
-  // named on the call wins, exactly as it does in route.py.
-  if (options.profile.empty()) options.profile = doc_.profile();
-  if (options.beach == routing::BeachUse::kProfileDefault) {
-    options.beach = ToBeachUse(doc_.beach());
-  }
-  if (!options.avoid_hills.has_value()) options.avoid_hills = doc_.avoid_hills();
+  options = PlanOptionsFor(std::move(options));
 
   std::vector<GeoPoint> stops;
   stops.reserve(doc_.waypoints().size());
@@ -350,6 +380,7 @@ void RouteOverlay::ClearRoads() {
   plan_ = RoutePlan{};
   has_plan_ = false;
   ClearDetour();
+  ClearDragPreview();
   wind_marks_.clear();
   ghost_.clear();
 }
@@ -477,6 +508,15 @@ std::vector<double> RouteOverlay::SegmentGrades(
 }
 
 Status RouteOverlay::OnDraw(const MapProjection& proj, ICanvas& canvas) {
+  if (!proj.Inset()) return DrawView(proj, canvas);
+  // An inset (the magnifier) leaves the main view's hit-test state as it was.
+  auto keep = std::make_tuple(last_proj_, have_proj_, drawn_, drawn_wind_);
+  const Status s = DrawView(proj, canvas);
+  std::tie(last_proj_, have_proj_, drawn_, drawn_wind_) = std::move(keep);
+  return s;
+}
+
+Status RouteOverlay::DrawView(const MapProjection& proj, ICanvas& canvas) {
   if (!proj.Ready()) return Status::Error(kInvalidArg, "projection not ready");
 
   GeoDraw draw(proj, &canvas, LibraryFor(doc_.color()));
@@ -567,6 +607,23 @@ Status RouteOverlay::OnDraw(const MapProjection& proj, ICanvas& canvas) {
       for (const std::vector<GeoPoint>& leg : shown.legs)
         line.insert(line.end(), leg.begin() + (line.empty() || leg.empty() ? 0 : 1), leg.end());
       s = DrawBeachWind(proj, canvas, line);
+      if (!s.ok()) return s;
+    }
+  } else if (has_drag_preview_) {
+    // Legs without a road result first, so the road legs cover their ends.
+    const RouteDragPreview& p = drag_preview_;
+    for (size_t i = 0; i < p.legs.size(); ++i) {
+      if (!p.pending[i] || p.legs[i].size() < 2) continue;
+      s = draw.DrawGeoPolyline(p.legs[i], LineKind::kSimple, SolidGeoLine(kGhostColor, road_width_));
+      if (!s.ok()) return s;
+    }
+    const char* preset = kRoadStyles[road_style_].preset;
+    if (preset == nullptr) preset = p.is_bicycle ? line_preset::kDash : line_preset::kSolid;
+    GeoLineStyle style = PresetGeoLine(preset, road_color_, road_width_);
+    if (casing_width_ > 0) AddCasing(&style, casing_color_, casing_width_);
+    for (size_t i = 0; i < p.legs.size(); ++i) {
+      if (p.pending[i] || p.legs[i].size() < 2) continue;
+      s = draw.DrawGeoPolyline(p.legs[i], LineKind::kSimple, style);
       if (!s.ok()) return s;
     }
   } else if (doc_.waypoints().size() >= 2) {

@@ -496,6 +496,77 @@ TEST(PointStore, VisibilityAndSelectionAreNotWrittenToTheDocument) {
   EXPECT_FALSE(again.show_labels());
 }
 
+// --- Extra fields ------------------------------------------------------------
+
+/// A seed declaring three extra fields; point 2 has values for two of them
+/// and one undeclared key.
+std::string WriteSeedWithFields(const Scratch& scratch) {
+  const std::string spec = scratch.file("fields.fvpoints");
+  fv::PointOverlay pack("Kiawah");
+  pack.SetFields({{"operating_hours", "Operating hours", fv::PointFieldType::kText},
+                  {"seats", "Seats", fv::PointFieldType::kNumber},
+                  {"menu", "Menu", fv::PointFieldType::kUrl}});
+  MapPoint a = MakePoint(1, "Ruddy Turnstone", 32.6044007, -80.1083007);
+  MapPoint b = MakePoint(2, "Freshfields Village", 32.6323, -80.1102);
+  b.extra = {{"menu", "https://example.com/menu"},
+             {"operating_hours", "7am-9pm"},
+             {"legacy", "kept"}};
+  pack.SetPoints({a, b});
+  EXPECT_TRUE(pack.FileSaveAs(spec, 0).ok());
+  return spec;
+}
+
+TEST(PointStoreExtras, TheSheetModelListsExtrasInDeclaredOrder) {
+  Scratch scratch("extras_order");
+  PointStore store(WriteSeedWithFields(scratch), scratch.file("points.fvpoints"));
+  ASSERT_TRUE(store.LoadAtLaunch().ok());
+  ASSERT_EQ(3u, store.Fields().size());
+  const MapPoint* b = store.Find(2);
+  ASSERT_NE(nullptr, b);
+
+  // Info sheet: only fields with a value, in field order, undeclared keys absent.
+  auto shown = pippin::PointExtraRows(store.Fields(), *b, false);
+  ASSERT_EQ(2u, shown.size());
+  EXPECT_EQ("Operating hours", shown[0].field.label);
+  EXPECT_EQ("7am-9pm", shown[0].value);
+  EXPECT_EQ("menu", shown[1].field.key);
+  EXPECT_EQ(fv::PointFieldType::kUrl, shown[1].field.type);
+
+  // Editor: every declared field, empty ones included.
+  auto editable = pippin::PointExtraRows(store.Fields(), *b, true);
+  ASSERT_EQ(3u, editable.size());
+  EXPECT_EQ("seats", editable[1].field.key);
+  EXPECT_EQ("", editable[1].value);
+
+  // A point with no extras lists nothing on the info sheet.
+  EXPECT_TRUE(pippin::PointExtraRows(store.Fields(), *store.Find(1), false).empty());
+}
+
+TEST(PointStoreExtras, AnEditedPointKeepsItsExtrasAcrossALaunch) {
+  Scratch scratch("extras_edit");
+  const std::string seed = WriteSeedWithFields(scratch);
+  const std::string doc = scratch.file("points.fvpoints");
+  {
+    PointStore store(seed, doc);
+    ASSERT_TRUE(store.LoadAtLaunch().ok());
+    MapPoint b = *store.Find(2);
+    b.extra["seats"] = "40";
+    ASSERT_TRUE(store.UpdatePoint(b));
+    MapPoint fresh = MakePoint(0, "New", 32.61, -80.10);
+    fresh.extra["operating_hours"] = "dawn to dusk";
+    store.AddPoint(fresh);
+  }
+  PointStore again(seed, doc);
+  ASSERT_TRUE(again.LoadAtLaunch().ok());
+  EXPECT_FALSE(again.seeded());
+  const MapPoint* b = again.Find(2);
+  ASSERT_NE(nullptr, b);
+  EXPECT_EQ("40", b->extra.at("seats"));
+  EXPECT_EQ("kept", b->extra.at("legacy"));
+  ASSERT_EQ(3u, again.Points().size());
+  EXPECT_EQ("dawn to dusk", again.Points()[2].extra.at("operating_hours"));
+}
+
 // --- The snap, through the stack exactly as PPMap asks it ------------------
 
 TEST(PointStoreSnap, TheStackAnswersForAPointStoresOverlay) {

@@ -53,6 +53,10 @@ class FakeDeskShell : public DeskShell {
   int data_sources_shown = 0;
   bool provides_overlay_manager = false;
   int overlay_manager_shown = 0;
+  bool provides_pack_builder = false;
+  std::shared_ptr<PackBuilderModel> pack_builder;  ///< the model the last ShowPackBuilder got
+  bool provides_pack_session = false;
+  int pack_choices = 0;  ///< ChoosePackToOpen calls
   int route_profile_shown = 0;
   int ownship_shown = 0;
   int layers_shown = 0;
@@ -98,6 +102,10 @@ class FakeDeskShell : public DeskShell {
   void ShowDataSources() override { ++data_sources_shown; }
   bool ProvidesOverlayManager() const override { return provides_overlay_manager; }
   void ShowOverlayManager() override { ++overlay_manager_shown; }
+  bool ProvidesPackBuilder() const override { return provides_pack_builder; }
+  void ShowPackBuilder(std::shared_ptr<PackBuilderModel> model) override { pack_builder = std::move(model); }
+  bool ProvidesPackSession() const override { return provides_pack_session; }
+  void ChoosePackToOpen() override { ++pack_choices; }
   void ShowRouteProfile() override { ++route_profile_shown; }
   void ShowOwnship() override { ++ownship_shown; }
   void ShowLayers() override { ++layers_shown; }

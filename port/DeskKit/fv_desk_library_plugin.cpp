@@ -127,6 +127,7 @@ void MakeView(const MapProjection& proj, ViewHost* host, fv_view* v) {
   v->host = host;
   v->geo_to_screen = ViewGeoToScreen;
   v->screen_to_geo = ViewScreenToGeo;
+  v->flags = proj.Inset() ? FV_VIEW_INSET : 0u;
 }
 
 // MARK: Drawing
@@ -418,6 +419,7 @@ fv_info MakeInfo(app::ItemInfoSheet* sheet) {
     Sheet(i).rows.push_back(app::InfoRow{OrEmpty(section), OrEmpty(key), OrEmpty(value)});
   };
   i.edit_label = [](const fv_info* i, const char* l) { Sheet(i).edit_label = OrEmpty(l); };
+  i.source = [](const fv_info* i, const char* s) { Sheet(i).source = OrEmpty(s); };
   return i;
 }
 
@@ -499,7 +501,8 @@ class LibraryOverlay : public Overlay,
   }
 
   Status OnDraw(const MapProjection& proj, ICanvas& canvas) override {
-    {
+    // An inset (the magnifier) is not the view later clicks are measured against.
+    if (!proj.Inset()) {
       std::lock_guard<std::mutex> lock(last_proj_mutex_);
       last_proj_ = proj;
     }

@@ -136,6 +136,8 @@ void Settings::Set(const std::string& key, const std::string& value) {
   values_[Lower(key)] = value;
 }
 
+void Settings::Erase(const std::string& key) { values_.erase(Lower(key)); }
+
 std::vector<std::string> Settings::Keys() const {
   std::vector<std::string> out;
   out.reserve(values_.size());

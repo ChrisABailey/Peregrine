@@ -1,4 +1,4 @@
-// route-weights.json — the routing cost rules (O5c).
+// bike-weights-beach.json — Kiawah Rules: routing costs for a beach island's paths.
 //
 // This file is DATA, not configuration-with-a-restart: fv::routing::RouteRulesFile
 // re-reads it whenever its timestamp or size changes, so editing a weight here
@@ -185,13 +185,14 @@
         "pedestrian": 1.5,      // walking the bike
         "ferry": 1.0,           // bikes board almost anything that floats
         "beach": 0.75,          // firm sand at low water rides like a path
-        "beach_access": 1.5     // dry sand is walking the bike, like a footway
+        "beach_access": 1.5,    // dry sand is walking the bike, like a footway
+        "steps": 8.0            // carrying the bike: Last resort, taken only for a real saving
         // Motorway/trunk/primary and every _link off them are absent, so a bike
-        // may not use them. Steps too — carrying a bike up a staircase is not a
-        // route anyone asked for.
+        // may not use them.
       },
-      // Firm sand is slower than pavement; dry sand is pushing the bike.
-      "class_kph": { "beach": 10.0, "beach_access": 4.0 },
+      // Firm sand is slower than pavement; dry sand is pushing the bike; steps
+      // are carried at the graph's walking pace for them.
+      "class_kph": { "beach": 10.0, "beach_access": 4.0, "steps": 2.0 },
       "hills": { "climb_s_per_m": 6.0, "descent_s_per_m": 2.0, "steep_grade": 0.12,
                  "steep_descent_s_per_m": 2.0, "max_kph": 40.0 },
       "beach_penalty": "exclude",

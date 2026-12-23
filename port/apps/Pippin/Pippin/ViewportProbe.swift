@@ -221,7 +221,7 @@ struct ViewportProbeScreen: View {
 
     private func load(size: CGSize) {
         guard checks.isEmpty else { return }
-        guard let pack = Bundle.main.url(forResource: "Data", withExtension: nil) else {
+        guard let pack = ActivePack.url else {
             failure = "The data pack is missing from the app bundle."
             return
         }

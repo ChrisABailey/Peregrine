@@ -471,9 +471,26 @@ struct RideSheet: View {
 enum DocumentFolder {
     /// The app's `Documents/`. Nil only if Foundation cannot name it, in
     /// which case nothing is persisted.
-    static var documents: URL? {
-        FileManager.default
-            .urls(for: .documentDirectory, in: .userDomainMask).first
+    static var documents: URL? { appDirectory(.documentDirectory) }
+
+    /// The app's `Library/Application Support/`, created if absent.
+    static var support: URL? { appDirectory(.applicationSupportDirectory) }
+
+    /// The app's `Library/Caches/`, created if absent.
+    static var caches: URL? { appDirectory(.cachesDirectory) }
+
+    /// A user-domain directory that belongs to this app alone.
+    private static func appDirectory(_ kind: FileManager.SearchPathDirectory) -> URL? {
+        guard let base = FileManager.default.urls(for: kind, in: .userDomainMask).first
+        else { return nil }
+        #if targetEnvironment(macCatalyst)
+        // The Mac build is not sandboxed, so these are the user's own folders.
+        let url = base.appendingPathComponent("Pippin", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+        #else
+        return base
+        #endif
     }
 
     /// A subdirectory of `Documents/`, created if absent.

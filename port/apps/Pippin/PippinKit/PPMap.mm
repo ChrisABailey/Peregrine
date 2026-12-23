@@ -33,6 +33,7 @@
 #include "fv_osm_style.h"
 #include "fv_osm_vector_source.h"
 #include "fv_enc_vector_source.h"
+#include "fv_route_key.h"
 #include "fv_route_legend.h"
 #include "fvkit/analysis/measure.h"
 #include "fvkit/app/manager_host.h"
@@ -65,6 +66,7 @@
 // The point document's life in the app. `PPRouteStore.h` arrives through
 // `PPRoute+Internal.h`, since a route snapshot has one in its signature; a
 // point value carries no store type, so this one is included by name.
+#include "PPPackLayers.h"
 #include "PPPointStore.h"
 #include "PPSprite.h"
 
@@ -647,6 +649,14 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
 
 }  // namespace
 
+@interface PPMapLayer ()
+- (instancetype)initWithLayer:(const pippin::PackLayerOverlay&)layer;
+@end
+
+@interface PPLayerFeature ()
+- (instancetype)initWithInfo:(const pippin::LayerFeatureInfo&)info;
+@end
+
 @interface PPChartFeatureInfo ()
 - (instancetype)initWithInfo:(const pippin::EncFeatureInfo&)info;
 /// An AIS target's details sheet, as the chart info sheet lists it.
@@ -702,6 +712,43 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   _attributeNames = [names copy];
   _attributeValues = [values copy];
   _source = NSStr(credit.empty() ? station : credit);
+  return self;
+}
+
+@end
+
+@implementation PPMapLayer
+
+- (instancetype)initWithLayer:(const pippin::PackLayerOverlay&)layer {
+  self = [super init];
+  if (self == nil) return nil;
+  _file = NSStr(layer.file());
+  _name = NSStr(layer.Name());
+  _visible = layer.IsVisible() ? YES : NO;
+  return self;
+}
+
+@end
+
+@implementation PPLayerFeature
+
+- (instancetype)initWithInfo:(const pippin::LayerFeatureInfo&)info {
+  self = [super init];
+  if (self == nil) return nil;
+  _title = NSStr(info.title);
+  _layerName = NSStr(info.layer);
+  _coordinate = PPGeoPointMake(info.position.lat, info.position.lon);
+  NSMutableArray<NSString*>* names = [NSMutableArray array];
+  NSMutableArray<NSString*>* values = [NSMutableArray array];
+  NSMutableArray<NSString*>* urls = [NSMutableArray array];
+  for (const pippin::LayerFeatureInfo::Field& f : info.fields) {
+    [names addObject:NSStr(f.name)];
+    [values addObject:NSStr(f.value)];
+    [urls addObject:NSStr(f.action_url)];
+  }
+  _fieldNames = [names copy];
+  _fieldValues = [values copy];
+  _fieldActionURLs = [urls copy];
   return self;
 }
 
@@ -789,6 +836,10 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   // A pack with no `.fvroad` reports once and is then remembered: a missing
   // graph is a configuration, not an error to repeat on every keystroke.
   bool _searchRoadsFailed;
+
+  // The data's read-only feature layers, at the bottom of the stack: above
+  // the base map and its labels, below the route, points, AIS and ownship.
+  std::unique_ptr<pippin::PackLayers> _layers;
 
   // Owned by the manager; this is the borrowed pointer the fixes and the tick
   // go through. The stack owns overlays and the shell keeps a handle to the
@@ -965,7 +1016,7 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
     }
 
     _style = std::make_shared<fv::OsmStyleEngine>();
-    _lightStylePath = packPath("osm.style", "peregrine-osm.json");
+    _lightStylePath = packPath("osm.style", "osm-bike-style.json");
     _darkStylePath = _settings.GetString("osm.style_dark", "").empty()
                          ? std::string()
                          : packPath("osm.style_dark", "");
@@ -1047,6 +1098,7 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   // Order is the draw order: this manager has no type registry, so every
   // overlay shares a display order and `Add` stacks equal orders
   // newest-on-top. The route goes in first so the ownship draws over it.
+  [self buildLayers];
   [self buildRoute];
   [self buildPoints];
   [self buildAis];
@@ -1133,6 +1185,18 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
 // cannot be tapped where the route crosses it, and the chevron must be over
 // both. `Add` stacks equal display orders newest-on-top, so the order of these
 // three calls is the draw order.
+/// Opens the layers `layers.files` names and puts them in the stack first,
+/// so they draw under everything the app adds. A layer that does not open is
+/// skipped (logged in `PackLayers::Open`).
+- (void)buildLayers {
+  _layers = std::make_unique<pippin::PackLayers>();
+  _layers->Open(_packRoot, _settings);
+  for (const auto& layer : _layers->layers()) {
+    const fv::Status s = _overlays->Add(layer);
+    if (!s.ok()) NSLog(@"PPMap: layer %s not added: %s", layer->file().c_str(), s.message.c_str());
+  }
+}
+
 - (void)buildPoints {
   auto packPath = [&](const char* key, const char* fallback) {
     return _packRoot + "/" + _settings.GetString(key, fallback);
@@ -1174,7 +1238,7 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   // the builtin weights routing. The document path arrives later, from Swift.
   _routeStore = std::make_unique<pippin::RouteStore>(
       packPath("routing.graph", "kiawah.fvroad"),
-      packPath("routing.rules", "route-weights.json"), std::string());
+      packPath("routing.rules", "bike-weights-beach.json"), std::string());
 
   _routeDefaultProfile = [NSString
       stringWithUTF8String:_settings.GetString("routing.profile", "bicycle").c_str()];
@@ -1216,6 +1280,11 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   // Startup state rather than a document property, so it lives in the pack
   // beside the three modes above.
   _courseUp = _settings.GetBool("movingmap.course_up", true) ? YES : NO;
+
+  // Below walking pace a GPS course is noise; the last riding course holds,
+  // and before one the compass.
+  _movingMap->heading_resolver().SetMinCourseSpeed(
+      _settings.GetDouble("movingmap.min_course_speed_mps", 1.5));
 
   // Two slews, which is what gives course-up no lag while north-up keeps the
   // lag it is meant to have.
@@ -1627,6 +1696,8 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   return *shipped;
 }
 
+/// The map key for `viewport`: the shared route key's rows (fv::BuildRouteKey)
+/// with each row's swatch, drawn `swatchSize` points, and its on-map state.
 - (NSArray<PPLegendGroup*>*)legendForViewport:(PPViewport*)viewport
                                    swatchSize:(CGSize)swatchSize
                                       appName:(NSString*)appName {
@@ -1657,10 +1728,8 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   fv::routing::RouteProfile adjusted;
   const fv::routing::RouteProfile* profile =
       [self keyProfileWithRules:&rules shipped:&shipped adjusted:&adjusted];
-  const std::string app = appName.UTF8String ?: "";
-  auto tierRank = [profile](const fv::routing::LegendCost& c) -> NSInteger {
-    return c.excluded ? -1 : profile->TierRank(c.factor);
-  };
+  const std::vector<fv::RouteKeyGroup> routeKey =
+      fv::BuildRouteKey(engine.legend(), profile, shipped, appName.UTF8String ?: "");
 
   // Keeps about eight quarter zooms of swatches; a pinch through the whole
   // range would otherwise hold every zoom's images.
@@ -1673,9 +1742,13 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
   // the lane's minzoom) looks exactly like an earlier row and is not listed
   // as on the map a second time.
   std::set<size_t> onMapSwatches;
-  for (const fv::MapLibreLegendGroup& g : engine.legend()) {
+  const std::vector<fv::MapLibreLegendGroup>& legend = engine.legend();
+  for (size_t gi = 0; gi < legend.size(); ++gi) {
+    const fv::MapLibreLegendGroup& g = legend[gi];
     NSMutableArray<PPLegendEntry*>* entries = [NSMutableArray array];
-    for (const fv::MapLibreLegendEntry& e : g.entries) {
+    for (size_t ei = 0; ei < g.entries.size(); ++ei) {
+      const fv::MapLibreLegendEntry& e = g.entries[ei];
+      const fv::RouteKeyRow& k = routeKey[gi].rows[ei];
       const size_t index = row++;
       LegendSwatch& sw = _legendSwatches[{index, quarter}];
       if (sw.image == nullptr) {
@@ -1690,47 +1763,9 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
         sw.image = PPCreateCGImageFromPixelBuffer(canvas.Buffer());
       }
 
-      NSString* sentence = @"";
-      NSString* terms = @"";
-      NSString* tier = @"";
-      NSInteger rank = -1;
-      double factor = NAN;
-      NSString* settingId = @"";
       PPLegendSettingKind settingKind = PPLegendSettingKindNone;
-      BOOL locked = NO;
-      NSString* lockReason = @"";
-      NSMutableArray<NSString*>* termSettingIds = [NSMutableArray array];
-      NSMutableArray<NSString*>* stopWords = [NSMutableArray array];
-      NSInteger stop = -1;
-      NSInteger defaultStop = -1;
-      NSMutableArray<PPLegendOnRoad*>* onRoads = [NSMutableArray array];
-      if (!e.osm.empty() && profile != nullptr) {
-        std::vector<fv::routing::OsmTag> tags;
-        for (const auto& kv : e.osm) tags.push_back({kv.first, kv.second});
-        const fv::routing::LegendCost cost = fv::routing::CostOfTags(*profile, tags);
-        sentence = NSStr(fv::routing::LegendSentence(*profile, cost, app));
-        terms = NSStr(fv::routing::LegendTermsLine(cost));
-        tier = NSStr(fv::routing::LegendTierWord(*profile, cost));
-        rank = tierRank(cost);
-        if (!cost.excluded) factor = cost.factor;
-
-        // Lock and default come from the shipped profile: a rider's Never is
-        // not a legal exclusion.
-        const fv::routing::LegendCost base =
-            profile == shipped ? cost : fv::routing::CostOfTags(*shipped, tags);
-        const std::string& id = base.setting.setting;
-        const fv::routing::CostTermKind kind = base.setting.kind;
-        settingId = NSStr(id);
-        locked = base.locked ? YES : NO;
-        lockReason = NSStr(base.lock_reason);
-        if (id.empty()) {
-          for (const fv::routing::CostTerm& t : base.terms) {
-            if (t.kind == fv::routing::CostTermKind::kModifier ||
-                t.kind == fv::routing::CostTermKind::kCondition)
-              [termSettingIds addObject:NSStr(t.setting)];
-          }
-        }
-        switch (kind) {
+      if (k.setting_kind) {
+        switch (*k.setting_kind) {
           case fv::routing::CostTermKind::kClass:
             settingKind = PPLegendSettingKindRoadType;
             break;
@@ -1743,22 +1778,17 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
           case fv::routing::CostTermKind::kFixed:
             break;
         }
-        double shippedValue = 0.0;
-        double adjustedValue = 0.0;
-        if (!locked && fv::routing::ProfileSetting(*shipped, id, &shippedValue) &&
-            fv::routing::ProfileSetting(*profile, id, &adjustedValue)) {
-          for (const fv::routing::LegendStop& st : fv::routing::LegendStops(kind))
-            [stopWords addObject:NSStr(st.word)];
-          defaultStop = fv::routing::LegendStopOf(kind, shippedValue);
-          stop = fv::routing::LegendStopOf(kind, adjustedValue);
-        }
-        for (const fv::routing::LegendOnRoad& r : fv::routing::ModifierOnRoads(*profile, tags)) {
-          [onRoads addObject:[[PPLegendOnRoad alloc]
-                                 initWithLabel:NSStr(r.label)
-                                      tierWord:NSStr(fv::routing::LegendTierWord(*profile, r.cost))
-                                      tierRank:tierRank(r.cost)
-                                        factor:r.cost.excluded ? NAN : r.cost.factor]];
-        }
+      }
+      NSMutableArray<NSString*>* termSettingIds = [NSMutableArray array];
+      for (const std::string& id : k.term_setting_ids) [termSettingIds addObject:NSStr(id)];
+      NSMutableArray<NSString*>* stopWords = [NSMutableArray array];
+      for (const std::string& w : k.stop_words) [stopWords addObject:NSStr(w)];
+      NSMutableArray<PPLegendOnRoad*>* onRoads = [NSMutableArray array];
+      for (const fv::RouteKeyOnRoad& r : k.on_roads) {
+        [onRoads addObject:[[PPLegendOnRoad alloc] initWithLabel:NSStr(r.label)
+                                                        tierWord:NSStr(r.tier_word)
+                                                        tierRank:r.tier_rank
+                                                          factor:r.factor]];
       }
       BOOL onMap = (_mapLayerIdsKnown ? fv::LegendEntryOnMap(sw.layers, _mapLayerIds)
                                       : !sw.layers.empty())
@@ -1766,27 +1796,27 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
                        : NO;
       if (onMap && !onMapSwatches.insert(sw.pixelHash).second) onMap = NO;
       const double minZoom = index < _legendMinZooms.size() ? _legendMinZooms[index] : -1.0;
-      [entries addObject:[[PPLegendEntry alloc] initWithIdentifier:NSStr(e.id)
-                                                             label:NSStr(e.label)
-                                                            detail:NSStr(e.detail)
-                                                    routerSentence:sentence
-                                                         termsLine:terms
-                                                          tierWord:tier
-                                                          tierRank:rank
-                                                            factor:factor
+      [entries addObject:[[PPLegendEntry alloc] initWithIdentifier:NSStr(k.id)
+                                                             label:NSStr(k.label)
+                                                            detail:NSStr(k.detail)
+                                                    routerSentence:NSStr(k.sentence)
+                                                         termsLine:NSStr(k.terms)
+                                                          tierWord:NSStr(k.tier_word)
+                                                          tierRank:k.tier_rank
+                                                            factor:k.factor
                                                            minZoom:minZoom
                                                              shown:sw.layers.empty() ? NO : YES
                                                              onMap:onMap
                                                             swatch:sw.image
                                               swatchPixelsPerPoint:ppp
-                                                         settingId:settingId
+                                                         settingId:NSStr(k.setting_id)
                                                        settingKind:settingKind
-                                                            locked:locked
-                                                        lockReason:lockReason
+                                                            locked:k.locked ? YES : NO
+                                                        lockReason:NSStr(k.lock_reason)
                                                     termSettingIds:termSettingIds
                                                          stopWords:stopWords
-                                                              stop:stop
-                                                       defaultStop:defaultStop
+                                                              stop:k.stop
+                                                       defaultStop:k.default_stop
                                                            onRoads:onRoads]];
     }
     [groups addObject:[[PPLegendGroup alloc] initWithTitle:NSStr(g.title)
@@ -2115,6 +2145,7 @@ NSString* MarkingWord(const fv::routing::CostTerm& t) {
     if (_hasLabelFont) _overlayCanvas->SetDefaultFont(_fontPath);
   }
   _overlayCanvas->Clear(fv::FvColor{0, 0, 0, 0});
+  _layers->SetDisplayScale(band.displayScale > 0.0 ? band.displayScale : 1.0);
   _overlays->DrawAll(band.projection, *_overlayCanvas);
   CGImageRef image = PPCreateCGImageFromPixelBuffer(_overlayCanvas->Buffer());
   if (image == nullptr) return NO;
@@ -2474,7 +2505,9 @@ static double PPEpochNow() {
   // mode, so not being in it means no trip rather than a trip with no numbers,
   // and the bar reading it is hidden in the same breath.
   if (!_gpsModeEnabled) return nil;
-  return [[PPTrip alloc] initWithStats:_trip.Stats(PPEpochNow())];
+  const fv::nav::GuidanceState& state = _guidance.state();
+  const BOOL offRoute = _guidance.has_route() && state.valid && !state.progress_known();
+  return [[PPTrip alloc] initWithStats:_trip.Stats(PPEpochNow()) offRoute:offRoute];
 }
 
 // Nil in the three cases that mean "no banner": no ride, no route to be
@@ -2622,6 +2655,11 @@ static double PPEpochNow() {
   _movingMap->PushFix(f);
 }
 
+- (void)pushCompassHeading:(double)trueDegrees {
+  _movingMap->SetCompassHeading(trueDegrees);
+  [self overlayContentChanged];
+}
+
 - (void)resumeFromBackground {
   // Events raised while the app was in the background name corners the rider
   // has already reached; the banner is recomputed from the current state.
@@ -2660,7 +2698,7 @@ static double PPEpochNow() {
   if (enabled) {
     _hasLastTripFixTime = NO;
     _trip.SetRoute(_routeStore->RoutePath());
-    _guidance.SetRoute(_routeStore->RoutePath(), _routeStore->RouteManeuvers());
+    [self setGuidanceRoute];
     [self setCourseRoute];
     _trip.Start(PPEpochNow());
   } else {
@@ -2669,7 +2707,7 @@ static double PPEpochNow() {
     if (_routeStore->CancelDetour()) {
       [self overlayContentChanged];
       _trip.SetRoute(_routeStore->RoutePath());
-      _guidance.SetRoute(_routeStore->RoutePath(), _routeStore->RouteManeuvers());
+      [self setGuidanceRoute];
     }
     // Anything not yet drawn is not announced either: the ride is over.
     _pendingGuidanceEvents.clear();
@@ -2677,6 +2715,9 @@ static double PPEpochNow() {
   }
 
   if (enabled) {
+    // A course held from an earlier stop may be stale; the compass leads
+    // until the next riding fix.
+    _movingMap->heading_resolver().RestartCourse();
     fv::Status s;
     const std::shared_ptr<const fv::routing::RoadGraphNetwork> network =
         _routeStore->EnsureRoadNetwork(&s);
@@ -2686,6 +2727,7 @@ static double PPEpochNow() {
     _movingMap->SetRoadNetwork(network);
   } else {
     _movingMap->SetRoadNetwork(nullptr);
+    _movingMap->ClearCompassHeading();
     // An unfollowed ship is drawn from the raw fixes. `hasRoadNetwork` is left
     // as found: it answers whether this pack has roads, which a button press
     // does not change.
@@ -2818,7 +2860,7 @@ static double PPEpochNow() {
   _trip.SetRoute(_routeStore->RoutePath());
   // ...and the guidance's, for the same reason: a rider being counted down to
   // a corner on a route they have just replaced is the same defect.
-  _guidance.SetRoute(_routeStore->RoutePath(), _routeStore->RouteManeuvers());
+  [self setGuidanceRoute];
   // A new guided line starts the off-route watch over.
   _detourTrigger.Reset();
   _hasDetourOffer = NO;
@@ -2911,6 +2953,27 @@ static double PPEpochNow() {
       PPWaypointsToRoute(waypoints), profile != nil ? profile.UTF8String : "", beach,
       avoidHills);
   return [self routeFromSnapshot:snapshot];
+}
+
+/// Hands the guided line to the guidance, with each beach stretch as a band
+/// that allows `beach.off_route_seaward_m` on the sea side. Without
+/// `beach.faces_deg` the sea side is unknown and no band is set.
+- (void)setGuidanceRoute {
+  std::vector<fv::nav::GuidanceBand> bands;
+  const double faces = _settings.GetDouble("beach.faces_deg", NAN);
+  const double seaward = _settings.GetDouble("beach.off_route_seaward_m", 200.0);
+  if (std::isfinite(faces)) {
+    for (const fv::RouteBeachStretch& b : _routeStore->RouteBeach()) {
+      fv::nav::GuidanceBand band;
+      band.geometry_begin = b.geometry_begin;
+      band.geometry_end = b.geometry_end;
+      band.faces_deg = faces;
+      band.off_route_m = seaward;
+      bands.push_back(band);
+    }
+  }
+  _guidance.SetRoute(_routeStore->RoutePath(), _routeStore->RouteManeuvers(),
+                     std::move(bands));
 }
 
 - (NSTimeInterval)routeDepartureOverride {
@@ -3244,6 +3307,7 @@ static inline fv::PixelPoint PPSurfacePixel(CGPoint p, PPViewport* viewport) {
   fv::app::SearchQuery q;
   q.text = text != nil && text.UTF8String != nullptr ? text.UTF8String : "";
   q.max_results = (size_t)self.searchMaxResults;
+  q.house_number_fallback = true;
 
   // The query carries no area, which is the whole of searching everything. An
   // area on the query cuts every provider in the stack, and only one needed
@@ -3284,10 +3348,15 @@ static inline fv::PixelPoint PPSurfacePixel(CGPoint p, PPViewport* viewport) {
   const fv::Overlay* route = _routeStore->overlay().get();
 
   std::vector<pippin::SearchRow> rows;
+  std::vector<std::string> details;  // the layer name of a layer row, else ""
   rows.reserve(found.size());
   for (const fv::app::SearchResult& r : found) {
-    pippin::SearchSource source;
-    if (r.overlay == points) {
+    pippin::SearchSource source = pippin::SearchSource::kChart;
+    const pippin::PackLayerOverlay* layer = _layers->Find(r.overlay);
+    if (layer != nullptr) {
+      // Hidden layers have no provider (`PackLayerOverlay::AsSearch`), so
+      // every layer row here comes from a visible one.
+    } else if (r.overlay == points) {
       source = pippin::SearchSource::kPoints;
     } else if (r.overlay == _searchRoads.get()) {
       source = pippin::SearchSource::kRoadGraph;
@@ -3307,22 +3376,35 @@ static inline fv::PixelPoint PPSurfacePixel(CGPoint p, PPViewport* viewport) {
 
     pippin::SearchRow row;
     row.title = r.title;
-    row.kind = pippin::ClassifySearchResult(source, r.detail);
+    row.kind = layer != nullptr ? pippin::SearchKind::kPoi
+                                : pippin::ClassifySearchResult(source, r.detail);
     row.position = r.position;
     row.bounds = r.bounds;
+    row.house_number_dropped = r.house_number_dropped;
     row.distance_m = q.near.has_value()
                          ? fv::app::SearchDistanceMeters(*q.near, r.position)
                          : 0.0;
     rows.push_back(std::move(row));
+    details.push_back(layer != nullptr ? layer->Name() : std::string());
   }
 
-  const std::vector<pippin::SearchRow> deduped =
-      pippin::DedupeSearchRows(rows, self.searchDuplicateRadiusMeters);
+  // `DedupeSearchRows`, keeping each row's detail beside it.
+  const double radius = self.searchDuplicateRadiusMeters;
+  std::vector<size_t> kept;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    bool seen = false;
+    for (size_t k : kept) {
+      if (fv::app::SearchRowsAreDuplicates(rows[k], rows[i], radius)) {
+        seen = true;
+        break;
+      }
+    }
+    if (!seen) kept.push_back(i);
+  }
 
-  NSMutableArray<PPSearchResult*>* out =
-      [NSMutableArray arrayWithCapacity:deduped.size()];
-  for (const pippin::SearchRow& row : deduped)
-    [out addObject:[[PPSearchResult alloc] initWithRow:row]];
+  NSMutableArray<PPSearchResult*>* out = [NSMutableArray arrayWithCapacity:kept.size()];
+  for (size_t i : kept)
+    [out addObject:[[PPSearchResult alloc] initWithRow:rows[i] detail:NSStr(details[i])]];
   return [out copy];
 }
 
@@ -3404,6 +3486,15 @@ static inline fv::PixelPoint PPSurfacePixel(CGPoint p, PPViewport* viewport) {
       [NSMutableArray arrayWithCapacity:rows.size()];
   for (const fv::PointSymbol& sym : rows)
     [out addObject:[[PPPointSymbol alloc] initWithPointSymbol:sym]];
+  return [out copy];
+}
+
+- (NSArray<PPPointField*>*)pointFields {
+  const std::vector<fv::PointField>& rows = _pointStore->Fields();
+  NSMutableArray<PPPointField*>* out =
+      [NSMutableArray arrayWithCapacity:rows.size()];
+  for (const fv::PointField& field : rows)
+    [out addObject:[[PPPointField alloc] initWithPointField:field]];
   return [out copy];
 }
 
@@ -3733,6 +3824,52 @@ static inline fv::PixelPoint PPSurfacePixel(CGPoint p, PPViewport* viewport) {
     [out addObject:[[PPChartFeatureInfo alloc] initWithInfo:f]];
   }
   return out;
+}
+
+#pragma mark - Feature layers
+
+- (NSArray<PPMapLayer*>*)layers {
+  NSMutableArray<PPMapLayer*>* out = [NSMutableArray array];
+  for (const auto& layer : _layers->layers())
+    [out addObject:[[PPMapLayer alloc] initWithLayer:*layer]];
+  return [out copy];
+}
+
+static std::set<std::string> FileSet(NSArray<NSString*>* files) {
+  std::set<std::string> out;
+  for (NSString* f in files)
+    if (f.UTF8String != nullptr) out.insert(f.UTF8String);
+  return out;
+}
+
+- (void)applyLayerChoicesOff:(NSArray<NSString*>*)off on:(NSArray<NSString*>*)on {
+  _layers->ApplyChoices(FileSet(off), FileSet(on));
+  [self overlayContentChanged];
+}
+
+- (void)setLayerFile:(NSString*)file visible:(BOOL)visible {
+  if (file.UTF8String == nullptr) return;
+  if (_layers->SetVisible(file.UTF8String, visible ? true : false)) [self overlayContentChanged];
+}
+
+- (nullable PPLayerFeature*)layerFeatureNear:(CGPoint)screenPoint
+                                  inViewport:(PPViewport*)viewport
+                                   tolerance:(double)tolerance {
+  if (_layers->empty() || viewport == nil || !viewport.hasSurface || _baseViewport == nil)
+    return nil;
+  // The layers were drawn at the band's camera: through the ground into its pixels.
+  const PPGeoPoint g = [viewport geoAtPoint:screenPoint];
+  double sx = 0, sy = 0;
+  if (![_baseViewport projection]
+           .GeoToSurface(fv::GeoPoint{g.latitude, g.longitude}, &sx, &sy)
+           .ok()) {
+    return nil;
+  }
+  const double scale =
+      _baseViewport.displayScale > 0.0 ? _baseViewport.displayScale : 1.0;
+  const auto info = _layers->FeatureAt(
+      fv::PixelPoint{(int)std::lround(sx), (int)std::lround(sy)}, tolerance * scale);
+  return info ? [[PPLayerFeature alloc] initWithInfo:*info] : nil;
 }
 
 #pragma mark - AIS traffic

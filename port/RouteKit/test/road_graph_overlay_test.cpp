@@ -29,12 +29,14 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <map>
 #include <unistd.h>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "fv_road_info.h"
 #include "fv_route_planner.h"
 #include "fvkit/canvas/cpu_canvas.h"
 
@@ -764,4 +766,33 @@ TEST(RoadGraphOverlayKiawah, EveryDrawnArcIsFindableByClickingIt) {
   }
   ASSERT_GT(checked, 10);
   EXPECT_GE(found, checked * 3 / 4);
+}
+
+// Map Info's road rows: the one-way service arc reads as one-way in the
+// reverse direction, with its access and both OSM node ids.
+TEST(MapInfoRoadRows, NamesTheRoadItsAccessAndBothDirections) {
+  const std::shared_ptr<RoadGraph> g = MakeY();
+  // Midway along node 1 -> node 2, the service road.
+  const GeoPoint mid{(32.5990 + 32.6000) / 2, (-80.1130 + -80.1120) / 2};
+  RoadGraph::ArcSnap snap;
+  ASSERT_TRUE(g->NearestArcPoint(mid, 50, &snap));
+  std::vector<fv::app::InfoRow> rows;
+  fv::AppendRoadArcRows(*g, snap, "Road network", &rows);
+  std::map<std::string, std::string> by_key;
+  for (const fv::app::InfoRow& r : rows) {
+    EXPECT_EQ(r.section, "Road network");
+    by_key[r.key] = r.value;
+  }
+  EXPECT_EQ(by_key["Name"], "(unnamed)");
+  EXPECT_EQ(by_key["Class"], "service");
+  EXPECT_EQ(by_key["Bicycle"], "no");
+  EXPECT_EQ(by_key["Foot"], "yes");
+  const uint32_t lo = std::min(snap.from, snap.to), hi = std::max(snap.from, snap.to);
+  EXPECT_EQ(lo, 1u);
+  EXPECT_EQ(hi, 2u);
+  EXPECT_EQ(by_key["#2 \u2192 #1"], "no travel (one-way)");
+  EXPECT_EQ(by_key["#1 \u2192 #2"].rfind("bike none", 0), 0u) << by_key["#1 \u2192 #2"];
+  const std::string ends = by_key["From node"] + by_key["To node"];
+  EXPECT_NE(ends.find("OSM node 1002"), std::string::npos) << ends;
+  EXPECT_NE(ends.find("OSM node 1003"), std::string::npos) << ends;
 }

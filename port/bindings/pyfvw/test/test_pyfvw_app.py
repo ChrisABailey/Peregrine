@@ -305,6 +305,9 @@ def test_an_item_info_sheet_is_built_row_by_row():
     assert len(sheet.rows) == 2
     built = app.ItemInfoSheet(rows=[app.InfoRow("A", "b", "c")])
     assert built.rows[0].key == "b" and built.title == ""
+    assert built.source == ""
+    named = app.ItemInfoSheet("Notes", source="Notes Layer")
+    assert named.source == "Notes Layer"
 
 
 # ---------------------------------------------------------------------------

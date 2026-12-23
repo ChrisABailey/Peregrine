@@ -68,7 +68,29 @@ void HeadingResolver::SetDegPerPixel(double deg_per_pixel_lat, double deg_per_pi
 
 void HeadingResolver::Reset() {
   points_.clear();
+  course_held_ = false;
   current_ = ResolvedHeading{};
+  current_ = Hold();
+}
+
+void HeadingResolver::SetCompass(double true_deg) {
+  has_compass_ = true;
+  compass_deg_ = NormalizeHeadingDeg(true_deg);
+  if (!course_held_) current_ = Hold();
+}
+
+void HeadingResolver::ClearCompass() { has_compass_ = false; }
+
+void HeadingResolver::RestartCourse() {
+  course_held_ = false;
+  if (has_compass_) current_ = Hold();
+}
+
+ResolvedHeading HeadingResolver::Hold() const {
+  if (!course_held_ && has_compass_) return ResolvedHeading{compass_deg_, true, false, true};
+  // Before any heading at all: FalconView's "assume north".
+  if (!current_.known && !course_held_) return ResolvedHeading{};
+  return current_;
 }
 
 void HeadingResolver::Prime(const GeoPoint& p) {
@@ -81,7 +103,20 @@ ResolvedHeading HeadingResolver::Update(const PositionFix& fix) {
   // A reported heading wins outright, exactly as the original does — and it
   // wins even when the position is missing, because a VTG sentence carries a
   // course and nothing else.
-  if (fix.has_true_heading) {
+  // A course reported or derived at a crawl is receiver noise.
+  const bool moving = min_course_speed_mps_ <= 0.0 || !fix.has_speed ||
+                      fix.speed_mps >= min_course_speed_mps_;
+
+  if (fix.has_true_heading && !moving && fix.has_position) {
+    const GeoPoint p{fix.lat, fix.lon};
+    if (points_.empty() || points_.back().lat != p.lat || points_.back().lon != p.lon) {
+      points_.push_back(p);
+      while (points_.size() > capacity_) points_.pop_front();
+    }
+    current_ = Hold();
+    return current_;
+  }
+  if (fix.has_true_heading && moving) {
     if (fix.has_position) {
       const GeoPoint p{fix.lat, fix.lon};
       if (points_.empty() || points_.back().lat != p.lat || points_.back().lon != p.lon) {
@@ -90,6 +125,7 @@ ResolvedHeading HeadingResolver::Update(const PositionFix& fix) {
       }
     }
     current_ = ResolvedHeading{NormalizeHeadingDeg(fix.true_heading_deg), true, true};
+    course_held_ = true;
     return current_;
   }
 
@@ -105,7 +141,7 @@ ResolvedHeading HeadingResolver::Update(const PositionFix& fix) {
   // do/while over the icon list, bounded by this resolver's history.
   double bearing = 0.0;
   bool derived = false;
-  for (auto it = points_.rbegin(); it != points_.rend(); ++it) {
+  for (auto it = points_.rbegin(); moving && it != points_.rend(); ++it) {
     if (it->lat == here.lat && it->lon == here.lon) continue;
     derived = ScreenBearingDeg(*it, here, dpp_lat_, dpp_lon_, &bearing);
     break;
@@ -118,12 +154,11 @@ ResolvedHeading HeadingResolver::Update(const PositionFix& fix) {
 
   if (derived) {
     current_ = ResolvedHeading{bearing, true, false};
-  } else if (!current_.known) {
-    // The original's last resort: heading unknown, assume north.
-    current_ = ResolvedHeading{0.0, false, false};
+    course_held_ = true;
+  } else {
+    // Standing still: the last course, the compass before one, else north.
+    current_ = Hold();
   }
-  // else: standing still with a heading already resolved — keep it. A ship at
-  // a stop light points the way it was going, not north.
   return current_;
 }
 

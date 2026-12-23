@@ -5,7 +5,9 @@
 
 #include "fv_desk_vector_map.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <mutex>
 #include <set>
@@ -20,6 +22,7 @@
 #include "fv_vpf_vector_source.h"
 #include "fvkit/canvas/canvas.h"
 #include "fvkit/catalog/catalog.h"
+#include "fvkit/log.h"
 #include "fvkit/vector/mariner.h"
 #include "fvkit/vector/renderer.h"
 
@@ -67,6 +70,33 @@ void SetVectorMapConfig(const VectorMapConfig& config) {
   g_config = config;
 }
 
+namespace {
+
+/// Parses `path` into a new engine, or returns an error naming `osm.style`.
+Status LoadOsmStyle(const std::string& path, std::shared_ptr<OsmStyleEngine>* out) {
+  if (path.empty())
+    return Status::Error(kInvalidArg, "OpenStreetMap needs a style sheet (osm.style)");
+  auto e = std::make_shared<OsmStyleEngine>();
+  std::string detail;
+  const Status s = e->LoadFile(path, &detail);
+  if (!s.ok())
+    return Status::Error(s.code, "osm.style " + path + ": " + (detail.empty() ? s.message : detail));
+  *out = std::move(e);
+  return Status::Ok();
+}
+
+}  // namespace
+
+Status ReloadOsmStyle() {
+  const std::string path = CurrentVectorMapConfig().osm_style;
+  std::shared_ptr<OsmStyleEngine> parsed;
+  const Status s = LoadOsmStyle(path, &parsed);
+  if (!s.ok()) return s;
+  std::lock_guard<std::mutex> lock(g_config_mu);
+  ++g_config.osm_style_generation;
+  return Status::Ok();
+}
+
 VectorBaseMap::VectorBaseMap() = default;
 VectorBaseMap::~VectorBaseMap() = default;
 
@@ -79,10 +109,14 @@ void VectorBaseMap::Reset(std::shared_ptr<Catalog> catalog) {
   series_.clear();
   geosym_.reset();
   s52_.reset();
-  osm_.reset();
   osm_ref_lat_.reset();
   catalog_ = std::move(catalog);
   config_ = CurrentVectorMapConfig();
+  osm_previous_.reset();
+  if (osm_ && (osm_path_ != config_.osm_style || osm_generation_ != config_.osm_style_generation)) {
+    if (osm_path_ == config_.osm_style) osm_previous_ = std::move(osm_);
+    osm_.reset();
+  }
 }
 
 Status OpenVectorProductSource(const Catalog& catalog, const view::LadderProduct& product,
@@ -91,6 +125,10 @@ Status OpenVectorProductSource(const Catalog& catalog, const view::LadderProduct
   std::vector<CoverageRow> rows;
   Status s = catalog.SelectByGeoRect(GeoRect::World(), &rows, product.series_id);
   if (!s.ok()) return s;
+  // A pbf whose tiles are not built yet has a row but nothing to draw.
+  rows.erase(std::remove_if(rows.begin(), rows.end(),
+                            [](const CoverageRow& r) { return r.tile_status == "missing"; }),
+             rows.end());
   if (rows.empty())
     return Status::Error(kNotFound, "no coverage rows for " + product.series_key);
 
@@ -127,16 +165,20 @@ Status VectorBaseMap::OpenSeries(const view::LadderProduct& product, Series* out
   std::shared_ptr<IStyleEngine> style;
   if (product.format == "osm") {
     if (!osm_) {
-      if (config_.osm_style.empty())
-        return Status::Error(kInvalidArg, "OpenStreetMap needs a style sheet (osm.style)");
-      auto e = std::make_shared<OsmStyleEngine>();
-      std::string detail;
-      const Status s = e->LoadFile(config_.osm_style, &detail);
-      if (!s.ok())
-        return Status::Error(s.code, "osm.style " + config_.osm_style + ": " +
-                                         (detail.empty() ? s.message : detail));
-      e->SetDrawLabels(!HostLabelFont().empty());
-      osm_ = std::move(e);
+      std::shared_ptr<OsmStyleEngine> e;
+      const Status s = LoadOsmStyle(config_.osm_style, &e);
+      if (s.ok()) {
+        e->SetDrawLabels(!HostLabelFont().empty());
+        osm_ = std::move(e);
+      } else if (osm_previous_) {
+        // A reloaded sheet that no longer parses: the last good one stays drawn.
+        FV_LOG_WARNING(s.message);
+        osm_ = std::move(osm_previous_);
+      } else {
+        return s;
+      }
+      osm_path_ = config_.osm_style;
+      osm_generation_ = config_.osm_style_generation;
     }
     style = osm_;
   } else if (product.format == "enc") {
@@ -179,6 +221,7 @@ Status VectorBaseMap::OpenSeries(const view::LadderProduct& product, Series* out
 Status VectorBaseMap::Render(const view::Viewport& v, const view::LadderProduct& product,
                              ICanvas& canvas) {
   last_ = nullptr;
+  last_tile_zoom_.reset();
   if (!catalog_ || !CanDraw(product.format)) return Status::Ok();
   auto it = series_.find(product.series_id);
   if (it == series_.end()) {
@@ -223,7 +266,22 @@ Status VectorBaseMap::Render(const view::Viewport& v, const view::LadderProduct&
   }
   canvas.Clear(ground);
   last_ = &it->second;
-  return r.Render(proj, &canvas);
+  const Status s = r.Render(proj, &canvas);
+  if (product.format == "osm") {
+    const auto* src = static_cast<const OsmVectorSource*>(it->second.source.get());
+    last_tile_zoom_ = TileZoom{osm_->ZoomForScale(proj.Scale()), src->last_query_zoom()};
+  }
+  return s;
+}
+
+std::string FormatTileZoom(const TileZoom& z) {
+  char text[48];
+  // Within half a step the tiles are the level the style asks for.
+  if (std::fabs(z.style - z.tiles) <= 0.5)
+    std::snprintf(text, sizeof text, "z%.1f", z.style);
+  else
+    std::snprintf(text, sizeof text, "z%.1f (tiles z%d)", z.style, z.tiles);
+  return text;
 }
 
 app::HintText VectorBaseMap::HintAt(PixelPoint p) {
@@ -244,6 +302,18 @@ app::HintText VectorBaseMap::HintAt(PixelPoint p) {
     if (hint.status.empty()) hint.status = !d.title.empty() ? d.title : kind;
   }
   return hint;
+}
+
+std::vector<FeatureDescription> VectorBaseMap::FeaturesAt(PixelPoint p, double tolerance,
+                                                         size_t max) {
+  std::vector<FeatureDescription> out;
+  if (last_ == nullptr || !last_->source) return out;
+  for (const PickHit& hit : last_->renderer->pick_index().HitTest(p.x, p.y, tolerance)) {
+    if (out.size() >= max) break;
+    FeatureDescription d;
+    if (last_->source->Describe(hit.ref, &d).ok()) out.push_back(std::move(d));
+  }
+  return out;
 }
 
 }  // namespace desk

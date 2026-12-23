@@ -59,6 +59,10 @@ enum class PropertyType {
   kColor,   // FvColor; a shell shows a colour well, a settings file "#RRGGBBAA"
   kChoice,  // one of PropertySpec::choices, carried as its INDEX
   kPath,    // a file or directory, carried in `s`; a shell shows a chooser
+  // A button labelled with the spec's `label`, drawn after the preceding
+  // property. It has no value: SetProperty with an Action() value runs it,
+  // and LoadFrom, SaveTo and ResetToDefaults skip it.
+  kAction,
 };
 
 /// What a kPath property names, and so which chooser a shell opens.
@@ -85,14 +89,15 @@ struct PropertyValue {
   static PropertyValue Color(FvColor v);
   static PropertyValue Choice(long long index);
   static PropertyValue Path(std::string v);
+  static PropertyValue Action();
 
-  // "#RRGGBBAA" for kColor, "true"/"false" for kBool, the plain number or
-  // string otherwise. This is the settings-file spelling, and it is stable:
+  // "#RRGGBBAA" for kColor, "true"/"false" for kBool, "" for kAction, the
+  // plain number or string otherwise. This is the settings-file spelling, and it is stable:
   // an .ini written by one build must be readable by the next.
   std::string ToString() const;
   // Parses ToString()'s output back into `type`. Returns false and leaves the
   // value untouched on garbage, so a typo in a settings file keeps the
-  // default rather than zeroing the property.
+  // default rather than zeroing the property. A kAction accepts any text.
   bool FromString(const std::string& text);
 };
 
@@ -104,7 +109,7 @@ struct PropertySpec {
   // name, so renaming one breaks a user's settings file -- treat it the way
   // fv_map_enums.h treats an ABI enum.
   std::string key;
-  std::string label;  // what a dialog shows: "Line colour"
+  std::string label;  // what a dialog shows: "Line colour"; a kAction's button text
   std::string group;  // a tab or box: "Lines", "Labels". May be empty.
   PropertyType type = PropertyType::kBool;
   PropertyValue default_value;

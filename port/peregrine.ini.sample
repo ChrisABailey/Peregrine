@@ -187,7 +187,7 @@ simplify_pixels = 0.5
 # The MapLibre/Mapbox GL style sheet OSM vector tiles are drawn with.
 #
 # Unlike GeoSym's tables and the S-52 presentation library, this asset ships
-# WITH the port (port/Osm/styles/peregrine-osm.json) rather than with the
+# WITH the port (port/Osm/styles/osm-bike-style.json) rather than with the
 # data: it is a deliverable of the OSM work, not something a producer hands
 # out. The key exists so a different sheet can be used, which is the point of
 # a GL style — the same tiles under different cartography.
@@ -197,7 +197,7 @@ simplify_pixels = 0.5
 # outside it FAILS TO LOAD, naming the layer and the property, and the
 # previously loaded one stays in force. Also on Tools > Options.
 #
-# Default: peregrine-osm.json from the app's own data (osm-styles/ in the mac
+# Default: osm-bike-style.json from the app's own data (osm-styles/ in the mac
 # bundle's Resources, /usr/share/peregrine/osm-styles on Linux).
 # style = "/path/to/style.json"
 
@@ -217,6 +217,29 @@ simplify_pixels = 0.5
 # to its own coverage and the zoom keys walk it continuously; the source picks
 # the tile level from the display scale, and keeps drawing z14 geometry under
 # z15+ symbology past the bottom of the pyramid.
+
+
+[osm_tiles]
+# The tilemaker program that builds tiles from catalogued .osm.pbf files. An
+# app started from the Finder does not see the shell's PATH, so name it here.
+# Also on Map > Options > OpenStreetMap.
+# Default: $FV_TILEMAKER, then tilemaker on PATH.
+# tilemaker = "/path/to/tilemaker"
+
+# The folder tilemaker runs in (coastline and landcover shapefiles).
+# Default: $FV_TILEMAKER_DIR, then the program's folder.
+# tilemaker_dir = "/path/to/tilemaker-resources"
+
+# The tilemaker Lua profile tiles are built from catalogued .osm.pbf files
+# with; tile sets built with a different one read stale and are rebuilt.
+# Also on Map > Options > OpenStreetMap.
+# Default: process-peregrine.lua from the app's pack-builder data.
+# profile = "/path/to/process.lua"
+
+# The tilemaker config (layers, zoom range) the same builds use; a change
+# marks derived tile sets stale like a profile change.
+# Default: config-peregrine.json from the app's pack-builder data.
+# config = "/path/to/config.json"
 
 
 [catalog]
@@ -243,9 +266,8 @@ simplify_pixels = 0.5
 
 # The JSON cost rules a route is priced with (O5c): every class weight,
 # speed and penalty, plus the named profiles built out of them. See
-# port/Routing/rules/route-weights.json — its header comment is the schema,
-# and its contents are exactly the weights compiled into the router, so
-# copying it and editing the copy starts from where you already are.
+# port/Routing/rules/bike-weights-beach.json — its header comment is the schema,
+# and copying it is the place to start an edited one.
 #
 # The file is REREAD WHILE THE APP RUNS: the router stats it (mtime + size)
 # at most once every half second and reparses when it moves, so editing a
@@ -253,9 +275,9 @@ simplify_pixels = 0.5
 # parse is rejected whole — the last good weights keep routing and the route
 # status line says what is wrong — so a save mid-edit is harmless.
 #
-# No default: without this key the built-in weights route, which is the
-# pre-O5c behaviour exactly.
-# rules = "/path/to/route-weights.json"
+# Default: bike-weights-city.json from the app's own data, whose default
+# profile is bicycle; the built-in weights when the app ships none.
+# rules = "/path/to/bike-weights-city.json"
 
 # Which profile in that file "r" follows. Empty (or absent) means the rule
 # file's own `default` profile. Options > Route profile lists what the file

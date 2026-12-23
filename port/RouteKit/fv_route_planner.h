@@ -36,12 +36,15 @@
 #pragma once
 
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "fv_route_doc.h"
+#include "fv_route_legend.h"
 #include "fv_route_rules.h"
 #include "fv_road_graph.h"
 #include "fv_route_maneuvers.h"
@@ -150,6 +153,10 @@ struct RoutePlan {
   /// it picks the walking tide limits whatever the profile is called.
   bool is_foot = false;
 
+  /// The rule-file profile the plan was priced with (`RoutePlanOptions::profile`);
+  /// empty when it was priced without one.
+  std::string profile;
+
   // The one line of map a route gets to explain itself on. Same wording as
   // route.py's `_road_status_line`, so a user moving between the two shells
   // reads the same sentence.
@@ -222,7 +229,7 @@ struct RoutePlanOptions {
 
   /// The rider's adjustments to `profile`, applied to a copy before the
   /// query's own avoidances. Needs a profile; empty routes on the rule file
-  /// exactly.
+  /// exactly, or on the planner's own adjustments (`RoutePlanner::SetAdjustments`).
   routing::ProfileOverrides overrides;
 
   /// `RouteOptions::hill_penalty` when hills are avoided (`[routing]
@@ -304,6 +311,17 @@ routing::BeachUse ToBeachUse(RouteBeach v);
 // a route reloaded from disk, drawn before anyone has pressed route.
 bool IsBicycleRequest(const std::string& profile, bool cycle_only);
 
+/// `base` with `legs` in place of `base[first]` onward, one for one. Legs
+/// past the end of `base` are appended; `base` legs after the replaced ones
+/// are kept.
+std::vector<std::vector<GeoPoint>> SpliceLegs(const std::vector<std::vector<GeoPoint>>& base,
+                                              size_t first,
+                                              std::vector<std::vector<GeoPoint>> legs);
+
+/// The planner is safe to share between threads: its const entry points and
+/// setters serialize on one internal lock, so a worker may plan while the UI
+/// thread plans or polls the rules. Planning calls therefore wait for one
+/// another.
 class RoutePlanner {
  public:
   // Neither path has to exist yet. A missing graph is reported by the first
@@ -326,7 +344,7 @@ class RoutePlanner {
   // on the first press of a button.
   Status EnsureGraph() const;
 
-  bool graph_loaded() const { return graph_ != nullptr; }
+  bool graph_loaded() const;
 
   // The loaded graph, or null when nothing has loaded one yet (`EnsureGraph`
   // is what fills it). Handed out as a SHARED pointer, and P7 is why: the
@@ -340,7 +358,7 @@ class RoutePlanner {
   // planner still owns its lifetime in every sense that matters, since
   // `SetGraphPath` drops this pointer and any index built over it keeps the
   // old graph alive until its own owner lets go.
-  std::shared_ptr<const routing::RoadGraph> graph() const { return graph_; }
+  std::shared_ptr<const routing::RoadGraph> graph() const;
 
   // Empty while the rules in force came from the file. Otherwise why they did
   // not, with the builtin or last-good weights still answering routes.
@@ -352,6 +370,17 @@ class RoutePlanner {
   /// The rules in force (the file's, or the builtin ones), polled now.
   std::shared_ptr<const routing::RouteRules> rules() const;
 
+  /// Slider positions per profile name, applied to every plan on that
+  /// profile whose options carry no `overrides`. They are turned into
+  /// overrides against the rules in force at each plan; a map
+  /// `OverridesFromStops` rejects plans on the shipped profile.
+  void SetAdjustments(std::map<std::string, routing::LegendStopChoices> per_profile);
+  /// Read on the thread that calls `SetAdjustments`; the reference is not
+  /// guarded.
+  const std::map<std::string, routing::LegendStopChoices>& adjustments() const {
+    return adjustments_;
+  }
+
   // With `options.tide` enabled, a through route whose beach stretch the tide
   // judges poor (or unknown, when the gate does not keep unknown stretches) is
   // planned a second time with the beach excluded, and that route is returned
@@ -362,6 +391,15 @@ class RoutePlanner {
   // status line saying so, exactly as route.py does.
   RoutePlan Plan(const std::vector<GeoPoint>& stops,
                  const RoutePlanOptions& options = RoutePlanOptions{}) const;
+
+  /// The legs touching stop `index`: (index-1 -> index) when it has a
+  /// predecessor, then (index -> index+1) when it has a successor, planned as
+  /// one route through those two or three stops. The returned plan's `legs`
+  /// are in that order, ready for `SpliceLegs` at `index - 1` (or 0); its
+  /// other fields describe only these legs. A failed plan when `index` is out
+  /// of range or `stops` has fewer than two.
+  RoutePlan PlanLegsAround(const std::vector<GeoPoint>& stops, size_t index,
+                           const RoutePlanOptions& options = RoutePlanOptions{}) const;
 
   // Fills `options` from the plan options plus the rules currently on disk.
   // The rule file is polled by THIS call, so every plan routes on the weights
@@ -397,6 +435,10 @@ class RoutePlanner {
   std::string StatusLine(const RoutePlanOptions& in, double meters,
                          double seconds, const std::string& note) const;
 
+  // Recursive because the public entry points call one another (`Plan` polls
+  // the rules through `rules_error`, `PlanDetour` plans twice).
+  mutable std::recursive_mutex mutex_;
+
   std::string graph_path_;
   std::string rules_path_;
 
@@ -406,6 +448,7 @@ class RoutePlanner {
   mutable std::shared_ptr<routing::RoadGraph> graph_;
   mutable std::unique_ptr<routing::Router> router_;
   mutable std::unique_ptr<routing::RouteRulesFile> rules_;
+  std::map<std::string, routing::LegendStopChoices> adjustments_;
 };
 
 }  // namespace fv

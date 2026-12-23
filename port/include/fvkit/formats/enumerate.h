@@ -35,6 +35,12 @@ struct FrameInfo {
   // scale == 0 means not applicable (e.g. DTED elevation) or unknown.
   double scale = 0;
   int scale_units = 0;  // 0 == MAP_SCALE_DENOMINATOR
+  /// The file `path` is derived from (an `.osm.pbf` for OSM tiles); empty
+  /// when `path` is the data itself.
+  std::string source_path;
+  /// "missing", "stale" or "current" for a derived file; empty otherwise.
+  /// A missing row's `path` is where the file would be built.
+  std::string tile_status;
 };
 
 // Scans one data-source directory tree for frames of one format.

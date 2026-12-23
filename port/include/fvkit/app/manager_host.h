@@ -74,6 +74,7 @@ class ManagerHost : public OverlayHost {
   /// The last text an overlay showed.
   const std::string& status() const { return status_; }
   std::vector<CoverageRow> Coverage(const std::string& format, const GeoRect& area) override;
+  std::vector<SeriesRow> Series() override;
   bool OwnshipFix(PositionFix* out) override {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!ownship_.has_position) return false;

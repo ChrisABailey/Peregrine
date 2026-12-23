@@ -54,6 +54,12 @@ The arrow keys pan half a screen (Map ▸ Pan); ⌘R and ⌘O choose the Raster 
 OpenStreetMap groups (Overlay ▸ Open… is ⌘⇧O). Holding Space makes a drag pan
 the map whatever overlay is being edited.
 
+Map ▸ Magnifier (⌥⌘M, or the toolbar's magnifying-glass button) shows a lens
+that redraws the map and overlays at 2×, 4× or 8× about its centre. Drag it to
+move it; scroll over it to change the magnification. It stays where it is left
+while the map pans. Map ▸ Options… ▸ Magnifier chooses whether it draws the next
+finer chart or the map's own chart, and the magnification it starts at.
+
 While an editor is active, the file it edits is the top layer and the other
 overlays draw at half opacity. Raising another file of the same type in
 Layers… moves the edit to it; raising a different type closes the editor. In

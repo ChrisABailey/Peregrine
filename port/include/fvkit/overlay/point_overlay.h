@@ -57,8 +57,11 @@
 // "this point has no such thing", so a UI shows the row or hides it and never
 // has to distinguish absent from blank.
 //
-// A schema-1 or schema-2 document still opens, columns and all — see
-// `ReadFile` — and is saved forward, which is the same bargain schema 2 made.
+// SCHEMA 4 adds extra fields (PB-D27): a `fields` table declares each one
+// (key, label, type, order) and `points.extra` holds a point's values as a
+// JSON object keyed by field key.
+//
+// Schema 1-3 documents still open (see `ReadFile`) and are saved forward.
 
 #pragma once
 
@@ -142,6 +145,20 @@ struct PointSymbol {
   double pivot_y = 0.0;
 };
 
+/// The kind of value an extra field holds; it decides how a UI shows and edits it.
+enum class PointFieldType { kText, kNumber, kDate, kUrl, kPhone };
+
+/// "text", "number", "date", "url", "phone". Unknown names read back as kText.
+const char* ToString(PointFieldType type);
+PointFieldType PointFieldTypeFromString(const std::string& name);
+
+/// One row of the `fields` table: an extra field every point in the document may carry.
+struct PointField {
+  std::string key;    ///< the key in `MapPoint::extra`, unique in the document
+  std::string label;  ///< what a UI shows
+  PointFieldType type = PointFieldType::kText;
+};
+
 struct MapPoint {
   int64_t id = 0;  // the row's SQLite id; 0 = not yet written
   std::string name;
@@ -167,6 +184,10 @@ struct MapPoint {
   // question — it knows what a tel: URL is and this layer does not.
   std::string phone;
   std::string url;
+  /// Schema 4: extra field values keyed by `PointField::key`, as text. An
+  /// absent or empty value means the point has none. Keys the document does
+  /// not declare are kept and saved but shown by nobody.
+  std::map<std::string, std::string> extra;
 };
 
 class PointOverlay : public Overlay,
@@ -202,6 +223,8 @@ class PointOverlay : public Overlay,
   // --- drawing ------------------------------------------------------------
 
   Status OnDraw(const MapProjection& proj, ICanvas& canvas) override;
+  /// The draw itself; `OnDraw` wraps it to keep the hit-test state through an inset draw.
+  Status DrawView(const MapProjection& proj, ICanvas& canvas);
 
   /// Off: `OnDraw` records its projection and draws nothing, for a shell that
   /// shows the markers as upright sprites over a tilted map.
@@ -293,6 +316,17 @@ class PointOverlay : public Overlay,
   // reason `SetWaypoints` is: what an editing sheet produces is a complete
   // point, and a per-field API would let a caller write half of one.
   bool UpdatePoint(const MapPoint& point);
+
+  // --- extra fields -------------------------------------------------------
+
+  /// The declared extra fields, in display order.
+  const std::vector<PointField>& fields() const { return fields_; }
+  /// Replaces the declarations and marks the document dirty. Points keep their values.
+  void SetFields(std::vector<PointField> fields);
+  /// Appends a declaration, or replaces the label and type of the one with the
+  /// same key in place. False for an empty key.
+  bool AddField(PointField field);
+  const PointField* FindField(const std::string& key) const;
 
   // --- the symbol palette -------------------------------------------------
 
@@ -391,23 +425,10 @@ class PointOverlay : public Overlay,
 
   // --- SearchProvider -----------------------------------------------------
 
-  // A linear scan of the document, and that is the whole implementation. A
-  // `.fvpoints` file is SQLite and a big one could gain a `COLLATE NOCASE`
-  // index later; nothing today holds enough points to notice, and an index
-  // that is not needed is a second definition of what matching means.
-  //
-  // WHICH FIELD IS THE LABEL, which is the one thing a provider decides for
-  // itself: `name`, falling back to `category`. That is the same chain
-  // SnapToPoint's description follows, so what a search finds and what a snap
-  // offers are called the same thing — and searching "restaurant" finds the
-  // unnamed points of that category, which is the only place `category` is
-  // reachable by text at all.
-  //
-  // NO PROJECTION, NO TOLERANCE, NO VISIBILITY TEST, and that is the contrast
-  // with HitTestPoint and SnapToPoint two methods up: those answer about the
-  // frame that was drawn, because a finger points at pixels. This answers
-  // about the DOCUMENT — a point outside the viewport, in a hidden overlay, on
-  // a map nobody has rendered yet, is still where it is.
+  /// A linear scan of the document, independent of any view. The label is
+  /// `name`, else `category` (the same chain as SnapToPoint). A point whose
+  /// label does not match is still found by a text-typed extra field, ranked
+  /// as a token match, with the field named in `detail`.
   void Search(const app::SearchQuery& q, const std::atomic<bool>& cancel,
               std::vector<app::SearchResult>& out) override;
 
@@ -442,6 +463,7 @@ class PointOverlay : public Overlay,
  private:
   Status ReadFile(const std::string& spec, std::vector<MapPoint>* out,
                   std::vector<PointSymbol>* out_symbols,
+                  std::vector<PointField>* out_fields,
                   std::string* doc_name) const;
 
   // Which builtin draws a shape, and a per-colour library to draw it from.
@@ -476,6 +498,7 @@ class PointOverlay : public Overlay,
 
   std::vector<MapPoint> points_;
   std::vector<PointSymbol> symbols_;
+  std::vector<PointField> fields_;
   int64_t selected_ = 0;
   int64_t next_id_ = 1;
   int64_t next_symbol_id_ = 1;

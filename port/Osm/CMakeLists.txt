@@ -15,6 +15,8 @@
 # vtzero/protozero (MVT wire format), nlohmann/json (the `json` metadata
 # value's vector_layers inventory). zlib is for the gzip framing MBTiles
 # wraps each tile in; SQLite comes from fv_fvkit's own link line.
+# fv_routing supplies the .osm.pbf reader behind a pbf's full-read bounds;
+# it does not link fv_osm, so there is no cycle.
 
 add_library(fv_osm STATIC
   fv_mvt.cpp
@@ -22,11 +24,13 @@ add_library(fv_osm STATIC
   fv_osm_vector_source.cpp
   fv_osm_name_index.cpp
   fv_osm_format.cpp
+  fv_osm_pbf_header.cpp
+  fv_osm_provenance.cpp
 )
 target_include_directories(fv_osm PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fv_osm
   PUBLIC fv_compat fv_fvkit
-  PRIVATE fv_vtzero fv_json fv_zlib)
+  PRIVATE fv_vtzero fv_json fv_zlib fv_routing)
 
 # fvnames — builds the pack's own name index (S3). A HOST tool like fvpack and
 # fvgraph: it makes the data a phone reads, so an iOS cross-build skips it.
@@ -43,6 +47,7 @@ if(FVW_BUILD_TESTS)
     test/osm_vector_source_test.cpp
     test/osm_style_test.cpp
     test/osm_format_test.cpp
+    test/osm_pbf_catalog_test.cpp
     test/osm_render_test.cpp
     test/osm_search_test.cpp
   )
@@ -51,7 +56,7 @@ if(FVW_BUILD_TESTS)
   # fv_png: golden-PNG side channel for the Atlanta render (O3), the same
   # convention as canvas_test, the GeoSym harbor golden and E3a's Charleston.
   # fv_png comes PUBLIC through fv_osm -> fv_fvkit; naming it again makes ld warn.
-  target_link_libraries(fv_osm_test PRIVATE fv_osm fv_zlib GTest::gtest_main)
+  target_link_libraries(fv_osm_test PRIVATE fv_osm fv_zlib fv_protozero GTest::gtest_main)
   # FVW_OSM_STYLE_DIR: the reference style ships with the source (styles/), not
   # with TestData — it is a deliverable of this module, not sample data.
   # One variable per single-valued property: CMake 3.28-3.30 split an escaped

@@ -72,6 +72,11 @@ class OverlayHost {
   /// meet `area`, as the base map sees them. Empty without a catalog.
   /// `HostAware::SetHost` is called again when the catalog changes.
   virtual std::vector<CoverageRow> Coverage(const std::string& format, const GeoRect& area) = 0;
+  /// The catalog's map series (format, product, scale, display name). Empty
+  /// without a catalog.
+  virtual std::vector<SeriesRow> Series() { return {}; }
+  /// Tells the layer manager the overlay's sublayer tree changed. UI thread only.
+  virtual void SublayersChanged() {}
   /// The ownship's latest fix from the moving map (live or replay), for
   /// range and collision checks. False when there is no ownship. Safe from any
   /// thread.

@@ -91,6 +91,40 @@ TEST(FeatureOverlay, DrawsTheRiversSample) {
   EXPECT_GT(p[2], 150);
 }
 
+TEST(FeatureOverlay, AReadOnlyLayerRefusesEditingAndKeepsItsAttributes) {
+  FeatureOverlay overlay;
+  ASSERT_TRUE(overlay.FileOpen(kRivers).ok());
+  ASSERT_NE(overlay.AsEditTarget(), nullptr);
+  overlay.SetReadOnly(true);
+  EXPECT_TRUE(overlay.read_only());
+  EXPECT_TRUE(overlay.is_read_only());
+  EXPECT_EQ(overlay.AsEditTarget(), nullptr);
+  EXPECT_EQ(overlay.EditHintAt(fv::PixelPoint{0, 0}), FeatureOverlay::kReadOnlyLayerHint);
+
+  // The add-point tool would insert a feature on a click; a read-only layer takes no input.
+  const fv::MapProjection proj = Harbour();
+  fv::CpuCanvas canvas(400, 400);
+  ASSERT_TRUE(overlay.OnDraw(proj, canvas).ok());
+  overlay.edit().SetTool(fv::FeatureTool::kAddPoint);
+  fv::MouseEvent e;
+  e.x = e.y = 200;
+  EXPECT_FALSE(overlay.OnMouseDown(e));
+  EXPECT_FALSE(overlay.OnMouseUp(e));
+  EXPECT_EQ(overlay.layer()->Count(), 3u);
+
+  // Attributes are still read, and reopening the file keeps the flag.
+  std::vector<fv::Feature> all;
+  ASSERT_TRUE(overlay.layer()->All(&all).ok());
+  EXPECT_FALSE(overlay.FeatureTitle(all[0]).empty());
+  ASSERT_TRUE(overlay.FileOpen(kRivers).ok());
+  EXPECT_EQ(overlay.AsEditTarget(), nullptr);
+
+  overlay.SetReadOnly(false);
+  EXPECT_FALSE(overlay.read_only());
+  EXPECT_FALSE(overlay.is_read_only());
+  EXPECT_NE(overlay.AsEditTarget(), nullptr);
+}
+
 TEST(FeatureOverlay, OnlyFeaturesInViewAreDrawn) {
   FeatureOverlay overlay;
   ASSERT_TRUE(overlay.FileOpen(kRivers).ok());

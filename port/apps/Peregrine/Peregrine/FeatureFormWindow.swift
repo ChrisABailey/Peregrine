@@ -10,7 +10,8 @@ import PeregrineCore
 /// The feature form (Edit Feature…, Edit Point…): one row per control of
 /// `DeskHost`'s form model, built from the layer's schema. Every edit is
 /// pushed to the model as it is typed, so a rebuild loses nothing; Apply
-/// writes the feature and OK applies and closes.
+/// writes the feature and OK applies and closes. A form over a read-only
+/// layer shows the values as text, with only a Close button.
 @MainActor
 final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate,
     NSTextViewDelegate {
@@ -21,6 +22,9 @@ final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, N
     private let grid = NSGridView()
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private var errorLabels: [Int: NSTextField] = [:]
+    /// Revert, Cancel and Apply: hidden while the form is view-only.
+    private var editButtons: [NSButton] = []
+    private var okButton: NSButton?
     /// Tags at or above this offset are a date range's end field.
     private static let endTag = 10_000
 
@@ -51,6 +55,9 @@ final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, N
         grid.subviews.forEach { $0.removeFromSuperview() }
         while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
         errorLabels = [:]
+        let viewOnly = host.FeatureFormViewOnly()
+        for b in editButtons { b.isHidden = viewOnly }
+        okButton?.title = viewOnly ? "Close" : "OK"
         for i in 0..<host.FormFieldCount() {
             let title = String(host.FormFieldTitle(i)) + (host.FormFieldRequired(i) ? " *" : "")
             let label = NSTextField(labelWithString: title)
@@ -93,6 +100,8 @@ final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, N
         ok.keyEquivalent = "\r"
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        editButtons = [revert, cancel, apply]
+        okButton = ok
         let buttons = NSStackView(views: [revert, spacer, cancel, apply, ok])
         buttons.orientation = .horizontal
 
@@ -124,7 +133,15 @@ final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, N
     /// The editor for control `i`, chosen by its kind.
     private func control(for i: Int32) -> NSView {
         let text = String(host.FormFieldText(i))
-        let kind = Control(rawValue: host.FormFieldControl(i)) ?? .readOnly
+        var kind = Control(rawValue: host.FormFieldControl(i)) ?? .readOnly
+        if host.FeatureFormViewOnly() {
+            if kind == .dateRange {
+                let end = String(host.FormFieldEndText(i))
+                return NSTextField(labelWithString: end.isEmpty ? text : text + " to " + end)
+            }
+            // Phone, URL and email keep their action button beside a read-only field.
+            if kind != .phone && kind != .url && kind != .email { kind = .readOnly }
+        }
         switch kind {
         case .readOnly:
             return NSTextField(labelWithString: text)
@@ -179,6 +196,7 @@ final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, N
             }
             let numeric = kind == .integer || kind == .number || kind == .date || kind == .dateTime
             let input = field(text, tag: Int(i), placeholder: placeholder, width: numeric ? 140 : 260)
+            input.isEditable = !host.FeatureFormViewOnly()
             var views: [NSView] = [input]
             let unit = String(host.FormFieldUnit(i))
             if !unit.isEmpty { views.append(NSTextField(labelWithString: unit)) }
@@ -269,6 +287,7 @@ final class FeatureFormWindowController: NSWindowController, NSWindowDelegate, N
     @objc private func applyForm() { apply() }
 
     @objc private func okForm() {
+        if host.FeatureFormViewOnly() { close(); return }
         if apply() { close() }
     }
 

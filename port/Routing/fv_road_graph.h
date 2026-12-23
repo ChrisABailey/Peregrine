@@ -640,11 +640,25 @@ struct RoadGraphBuildOptions {
   double beach_access_snap_m = 25.0;
   /// An access arc longer than this is not built.
   double beach_access_max_m = 200.0;
+
+  /// Keep only ways with at least one node inside this box, whole (osmium's
+  /// `complete_ways` strategy); costs one more pass over the input. Beach
+  /// polygons and coastlines are clipped the same way. Unset reads everything.
+  bool clip = false;
+  GeoRect clip_box{};
+
+  /// Polled between blocks of the input; returning false stops the build with
+  /// kInterrupted. Unset never stops.
+  std::function<bool()> keep_going;
 };
 
 struct RoadGraphBuildStats {
   int64_t ways_seen = 0;
   int64_t ways_kept = 0;
+  /// With `clip`: nodes inside the box, and routable ways dropped for lying
+  /// wholly outside it.
+  int64_t clip_nodes_inside = 0;
+  int64_t ways_clipped = 0;
   int64_t nodes_needed = 0;
   int64_t nodes_resolved = 0;  // < nodes_needed when the extract is clipped
   int64_t edges = 0;

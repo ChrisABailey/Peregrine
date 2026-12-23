@@ -14,22 +14,26 @@
 namespace fv {
 class PointOverlay;
 
-/// The point set's rows under a fixed schema (name, category, elevation_ft,
-/// remarks, phone, url), feature ids being point ids. Edits go through the
+/// The point set's rows under the fixed fields (name, category, elevation_ft,
+/// remarks, phone, url) followed by one field per declared extra field
+/// (`PointOverlay::fields()`), feature ids being point ids. Edits go through the
 /// overlay's `PointEditSession`, so they dirty the document and are undoable;
 /// what the schema leaves out (shape, size, colour, symbol) is kept.
 class PointsFeatureLayer : public IEditableFeatureLayer {
  public:
-  /// Field indexes in `PointsSchema()`.
-  enum Field : int { kName = 0, kCategory, kElevation, kRemarks, kPhone, kUrl };
+  /// Field indexes in `PointsSchema()`; extra fields follow from `kFixedFieldCount`.
+  enum Field : int { kName = 0, kCategory, kElevation, kRemarks, kPhone, kUrl, kFixedFieldCount };
 
   explicit PointsFeatureLayer(std::shared_ptr<PointOverlay> points);
 
+  /// The fixed fields alone.
   static const FeatureSchema& PointsSchema();
   const std::shared_ptr<PointOverlay>& points() const { return points_; }
 
   std::string Name() const override;
-  const FeatureSchema& Schema() const override { return PointsSchema(); }
+  /// The fixed fields, then the document's extra fields in display order.
+  /// Rebuilt on each call, so a field declared since is included.
+  const FeatureSchema& Schema() const override;
   size_t Count() const override;
   Status Extent(GeoRect* out) const override;
   Status All(std::vector<Feature>* out) const override;
@@ -43,6 +47,7 @@ class PointsFeatureLayer : public IEditableFeatureLayer {
 
  private:
   std::shared_ptr<PointOverlay> points_;
+  mutable FeatureSchema schema_;
 };
 
 }  // namespace fv

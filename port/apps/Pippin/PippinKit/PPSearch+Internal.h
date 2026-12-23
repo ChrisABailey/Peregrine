@@ -21,8 +21,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// de-duplicated — both are `PPSearchRules.h`'s, so that the two decisions a
 /// mac test can check are made where the mac test can reach them, and this
 /// initializer is a conversion and nothing more.
+- (instancetype)initWithRow:(const pippin::SearchRow &)row;
 - (instancetype)initWithRow:(const pippin::SearchRow &)row
-    NS_DESIGNATED_INITIALIZER;
+                     detail:(NSString *)detail NS_DESIGNATED_INITIALIZER;
 
 @end
 

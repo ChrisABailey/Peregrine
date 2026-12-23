@@ -15,6 +15,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -25,7 +26,11 @@
 #include "fv_desk_desk.h"
 #include "fv_desk_format.h"
 #include "fv_desk_enc_import.h"
+#include "fv_desk_map_info.h"
+#include "fv_road_info.h"
+#include "fv_route_planner.h"
 #include "fv_desk_map_options.h"
+#include "fv_desk_pack_builder.h"
 #include "fv_desk_packages.h"
 #include "fv_desk_user_settings.h"
 #include "fv_enc_format.h"
@@ -59,7 +64,8 @@ size_t Index(int i) { return static_cast<size_t>(std::max(i, 0)); }
 
 static_assert(kFieldBool == static_cast<int>(app::PropertyType::kBool) &&
                   kFieldColor == static_cast<int>(app::PropertyType::kColor) &&
-                  kFieldPath == static_cast<int>(app::PropertyType::kPath),
+                  kFieldPath == static_cast<int>(app::PropertyType::kPath) &&
+                  kFieldAction == static_cast<int>(app::PropertyType::kAction),
               "HostFieldType mirrors PropertyType");
 
 static_assert(unsigned{kHostPrimary} == unsigned{kPrimary} &&
@@ -84,6 +90,8 @@ class HostShell : public DeskShell {
   bool ownship_requested = false;
   bool layers_requested = false;
   bool layers_hide_requested = false;
+  bool route_key_requested = false;
+  bool route_key_hide_requested = false;
   bool find_requested = false;
   bool web_requested = false;
   bool form_requested = false;
@@ -102,6 +110,10 @@ class HostShell : public DeskShell {
   bool rule_style_requested = false;
   bool overlay_manager = false;  ///< packages are loaded, so the window has something to show
   bool overlay_manager_requested = false;
+  bool pack_builder = false;  ///< the app supplied the pack defaults
+  bool pack_builder_requested = false;
+  bool pack_session = false;  ///< the app can choose a pack to open
+  bool open_pack_requested = false;
 
   HostRequestFn handler = nullptr;
   void* handler_context = nullptr;
@@ -181,10 +193,16 @@ class HostShell : public DeskShell {
   void ShowDataSources() override { sources_requested = true; }
   bool ProvidesOverlayManager() const override { return overlay_manager; }
   void ShowOverlayManager() override { overlay_manager_requested = true; }
+  bool ProvidesPackBuilder() const override { return pack_builder; }
+  void ShowPackBuilder(std::shared_ptr<PackBuilderModel>) override { pack_builder_requested = true; }
+  bool ProvidesPackSession() const override { return pack_session; }
+  void ChoosePackToOpen() override { open_pack_requested = true; }
   void ShowRouteProfile() override { profile_requested = true; }
   void ShowOwnship() override { ownship_requested = true; }
   void ShowLayers() override { layers_requested = true; }
   void HideLayers() override { layers_hide_requested = true; }
+  void ShowRouteKey() override { route_key_requested = true; }
+  void HideRouteKey() override { route_key_hide_requested = true; }
   void ShowFind() override { find_requested = true; }
   void ShowFeatureForm() override { form_requested = true; }
   void ShowAttributeTable() override { table_requested = true; }
@@ -260,6 +278,28 @@ struct Job {
   double symbol_scale = 1.0;   ///< `Desk::SymbolScale()` when requested
   bool pan = false;            ///< a band drawn while the map pans
 };
+
+/// What the lens worker needs besides the viewport.
+struct LensJob {
+  bool has_product = false;
+  view::LadderProduct product;
+  std::string catalog_path;
+  uint64_t overlay_epoch = 0;
+  uint64_t map_style = 0;
+  double symbol_scale = 1.0;
+};
+
+/// The worker's own connection to `path`, or null (logged) when it will not open.
+std::shared_ptr<Catalog> OpenWorkerCatalog(const std::string& path) {
+  if (path.empty()) return nullptr;
+  auto c = std::make_shared<Catalog>();
+  const Status opened = c->Open(path);
+  if (!opened.ok()) {
+    FV_LOG_ERROR("render: catalog " << path << ": " << opened.message);
+    return nullptr;
+  }
+  return c;
+}
 
 /// A pan frame draws the overlays only when the last full overlay pass took
 /// less than this; slower overlays wait for the pan to stop.
@@ -357,6 +397,9 @@ struct DeskHost::Impl {
   uint64_t ticked_features_gen = 0;
   uint64_t ticked_ownship_gen = 0;  // `Desk::OwnshipPanelGeneration()` at the last Tick
   int ticked_table_row = -1;         // `Desk::SelectedTableRow()` at the last Tick
+  std::string ticked_pack_dir;       // the open pack's directory at the last Tick
+  uint64_t ticked_pack_gen = 0;      // `PackBuilderModel::generation()` at the last Tick
+  bool ticked_pack_building = false;  // a pack build was running at the last Tick
   std::shared_ptr<const view::Frame> shown;
   std::string status_cache;
 
@@ -392,6 +435,12 @@ struct DeskHost::Impl {
   std::mutex base_mu;
   view::Viewport base_view;  ///< the viewport `base` last drew at
   bool have_base_view = false;
+  bool base_has_product = false;     ///< `base` last drew a product
+  view::LadderProduct base_product;  ///< the product `base` last drew
+  /// The tile zoom of the base map the worker last drew; handed to the Desk
+  /// when its frame is shown. Its own lock, so the UI never waits on a render.
+  std::mutex tile_zoom_mu;
+  std::optional<TileZoom> drawn_tile_zoom;
   /// Last hover point, in points; the base hint is re-read when a frame lands.
   bool have_hover = false;
   double hover_x = 0, hover_y = 0;
@@ -405,8 +454,32 @@ struct DeskHost::Impl {
   uint64_t base_px_seq = 0;
   bool base_px_valid = false;
 
-  // Last, so it is destroyed (and its worker joined) before what it uses.
+  // Magnifier, UI thread: the newest lens request and the frame shown.
+  bool lens_requested_any = false;
+  view::Viewport lens_requested_view;
+  BaseKey lens_requested_base;
+  uint64_t lens_requested_epoch = 0;
+  uint64_t lens_requested_gen = 0;  ///< `Lens::Generation()` when requested
+  uint64_t lens_seq = 0;
+  uint64_t lens_min_gen = 1;  ///< frames older than this predate the lens being shown
+  std::string lens_label;
+  std::shared_ptr<const view::Frame> lens_shown;
+  // The lens frame with its collar, and the inputs it was composed from.
+  std::vector<uint8_t> lens_composite;
+  std::shared_ptr<const view::Frame> composed_lens, composed_main;
+  view::PointF composed_center;
+  view::Affine composed_placement;
+  // Magnifier worker.
+  std::atomic<bool> lens_abandon{false};
+  std::mutex lens_jobs_mu;
+  std::map<uint64_t, LensJob> lens_jobs;
+  BaseMapRenderer lens_base;
+  std::string lens_catalog_path;
+  uint64_t lens_map_style = 0;
+
+  // Last, so they are destroyed (and their workers joined) before what they use.
   std::unique_ptr<view::RenderScheduler> scheduler;
+  std::unique_ptr<view::RenderScheduler> lens_scheduler;
 
   class StackEdit;
   /// The map menu `OpenMapMenu` built, flattened.
@@ -424,6 +497,13 @@ struct DeskHost::Impl {
   }
 
   std::shared_ptr<const view::Frame> Render(const view::Viewport& v, uint64_t seq);
+  /// Draws one magnifier frame on the lens worker.
+  std::shared_ptr<const view::Frame> RenderLens(const view::Viewport& v, uint64_t seq);
+  /// Requests a lens frame when what it shows changed, and picks up a finished one.
+  void TickLens(HostTick& t, const BaseKey& key, uint64_t epoch);
+  /// Recomposes the lens collar when the lens frame, the main frame, its
+  /// placement or the lens centre changed.
+  void ComposeLens(HostTick& t);
   std::string StatusLine() const;
   /// The desk's status message with the base map's note appended.
   std::string Message(const StatusBar& bar) const;
@@ -435,6 +515,18 @@ struct DeskHost::Impl {
   /// Sets the desk's map hint from what the base map drew under the last
   /// hover point.
   void HoverBaseMap();
+  /// The base map's Get Info sheet for `x, y` (points) from the last base map
+  /// drawn, its source the selected map type's title; none when no product has
+  /// been drawn. Waits for a base render in progress.
+  std::optional<app::ItemInfoSheet> MapInfoAt(double x, double y);
+  /// The catalogued frames of the drawn series within the Map Info tolerance of
+  /// base-map surface point (bx, by), at most kMapInfoMaxFrames. Call under base_mu.
+  void CollectMapInfoFrames(const Catalog& catalog, double bx, double by, const GeoPoint& at,
+                            std::vector<MapInfoFrame>* frames) const;
+  /// The road network's Get Info sheet for the road nearest `x, y` (points),
+  /// from the route planner's loaded graph; none without a loaded graph or a
+  /// road within kMapInfoRoadTolerancePt. Never loads a graph.
+  std::optional<app::ItemInfoSheet> RoadInfoAt(double x, double y) const;
 };
 
 void DeskHost::Impl::SyncMenus() {
@@ -455,6 +547,10 @@ void DeskHost::Impl::SyncMenus() {
 }
 
 std::string DeskHost::Impl::JobLine() const {
+  if (const OsmTileBuild* t = desk->osm_tile_build()) {
+    const OsmTileProgress p = t->Progress();
+    return "osm " + std::to_string(p.done) + "/" + std::to_string(p.total) + " " + p.current;
+  }
   if (const EncImportJob* j = desk->enc_import()) {
     const EncImportProgress p = j->Progress();
     return "import " + std::to_string(static_cast<int>(p.fraction * 100)) + "% " + p.current;
@@ -480,16 +576,7 @@ std::shared_ptr<const view::Frame> DeskHost::Impl::Render(const view::Viewport& 
   if (job.catalog_path != worker_catalog_path) {
     worker_catalog_path = job.catalog_path;
     logged_skips.clear();
-    std::shared_ptr<Catalog> c;
-    if (!job.catalog_path.empty()) {
-      c = std::make_shared<Catalog>();
-      const Status opened = c->Open(job.catalog_path);
-      if (!opened.ok()) {
-        FV_LOG_ERROR("render: catalog " << job.catalog_path << ": " << opened.message);
-        c.reset();
-      }
-    }
-    base.SetCatalog(std::move(c));
+    base.SetCatalog(OpenWorkerCatalog(job.catalog_path));
     worker_map_style = job.map_style;
   }
   if (job.map_style != worker_map_style) {
@@ -535,6 +622,12 @@ std::shared_ptr<const view::Frame> DeskHost::Impl::Render(const view::Viewport& 
     base_px_valid = true;
     base_view = v;
     have_base_view = true;
+    base_has_product = job.has_product;
+    base_product = job.product;
+    {
+      std::lock_guard<std::mutex> zoom_lock(tile_zoom_mu);
+      drawn_tile_zoom = job.has_product ? base.LastTileZoom() : std::nullopt;
+    }
     draw_seconds.store(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
   }
   base_lock.unlock();
@@ -566,6 +659,156 @@ std::shared_ptr<const view::Frame> DeskHost::Impl::Render(const view::Viewport& 
   const PixelBuffer& px = canvas.Buffer();
   f->rgba.assign(px.Data(), px.Data() + static_cast<size_t>(px.StrideBytes()) * px.Height());
   return f;
+}
+
+std::shared_ptr<const view::Frame> DeskHost::Impl::RenderLens(const view::Viewport& v,
+                                                              uint64_t seq) {
+  LensJob job;
+  {
+    std::lock_guard<std::mutex> lock(lens_jobs_mu);
+    auto it = lens_jobs.find(seq);
+    if (it != lens_jobs.end()) job = it->second;
+    lens_jobs.erase(lens_jobs.begin(), lens_jobs.upper_bound(seq));
+  }
+  SetLogThreadName("lens");
+  if (job.catalog_path != lens_catalog_path) {
+    lens_catalog_path = job.catalog_path;
+    lens_base.SetCatalog(OpenWorkerCatalog(job.catalog_path));
+    lens_map_style = job.map_style;
+  }
+  if (job.map_style != lens_map_style) {
+    lens_base.SetCatalog(lens_base.catalog());
+    lens_map_style = job.map_style;
+  }
+  // A newer lens position does not abandon this frame: during a drag the
+  // lens then shows frames at the render rate rather than none.
+  const auto abandoned = [this] { return lens_abandon.load(); };
+  CpuCanvas canvas(v.PixelWidth(), v.PixelHeight());
+  canvas.Clear(FvColor{0, 0, 0, 255});
+  if (!HostLabelFont().empty()) canvas.SetDefaultFont(HostLabelFont());
+  if (job.has_product) {
+    std::vector<SkippedFrame> skipped;
+    lens_base.SetSymbolScale(job.symbol_scale);
+    const Status s = lens_base.Render(v, job.product, canvas, abandoned, &skipped);
+    if (s.code == kInterrupted) return nullptr;
+    if (!s.ok())
+      FV_LOG_WARNING("lens: " << job.product.format << " " << job.product.series_key << ": "
+                              << s.message);
+  }
+  {
+    const auto stale = [this, &job] {
+      return lens_abandon.load() || overlay_epoch.load() != job.overlay_epoch;
+    };
+    std::lock_guard<std::mutex> lock(stack_mu);
+    if (stale()) return nullptr;
+    MapProjection proj = v.Projection();
+    proj.SetInset(true);
+    if (desk->overlays().DrawAll(proj, canvas, stale).code == kInterrupted) return nullptr;
+  }
+  auto f = std::make_shared<view::Frame>();
+  f->viewport = v;
+  f->generation = seq;
+  f->width = v.PixelWidth();
+  f->height = v.PixelHeight();
+  const PixelBuffer& px = canvas.Buffer();
+  f->rgba.assign(px.Data(), px.Data() + static_cast<size_t>(px.StrideBytes()) * px.Height());
+  return f;
+}
+
+void DeskHost::Impl::TickLens(HostTick& t, const BaseKey& key, uint64_t epoch) {
+  const view::Lens& lens = desk->lens();
+  view::MapView& mv = desk->map_view();
+  const view::Viewport& live = mv.View();
+  if (!lens.Visible() || !live.HasSurface()) {
+    if (lens_shown) {
+      lens_shown.reset();
+      t.redraw = true;
+    }
+    lens_requested_any = false;
+    lens_label.clear();
+    return;
+  }
+  const view::Viewport v = lens.ViewFor(live);
+  if (!lens_requested_any || v != lens_requested_view || key != lens_requested_base ||
+      epoch != lens_requested_epoch || lens.Generation() != lens_requested_gen) {
+    if (!lens_requested_any) lens_min_gen = lens_seq + 1;
+    LensJob job;
+    const view::LadderProduct* main_product = mv.HasProduct() ? &mv.Product() : nullptr;
+    std::vector<view::LadderProduct> candidates;
+    if (lens.Chart() == view::LensChart::kFiner) candidates = desk->ProductsAt(v.Center());
+    if (const view::LadderProduct* p =
+            view::LensProduct(lens.Chart(), v.ScaleDenom(), main_product, candidates)) {
+      job.has_product = true;
+      job.product = *p;
+    }
+    job.catalog_path = key.catalog_path;
+    job.overlay_epoch = epoch;
+    job.map_style = key.map_style;
+    job.symbol_scale = key.symbol_scale;
+    lens_label = FormatScale(v.ScaleDenom());
+    if (job.has_product)
+      lens_label += " · " + job.product.format + " " + job.product.series_key;
+    ++lens_seq;
+    {
+      std::lock_guard<std::mutex> lock(lens_jobs_mu);
+      lens_jobs[lens_seq] = std::move(job);
+    }
+    lens_scheduler->Request(v, lens_seq);
+    lens_requested_any = true;
+    lens_requested_view = v;
+    lens_requested_base = key;
+    lens_requested_epoch = epoch;
+    lens_requested_gen = lens.Generation();
+    t.redraw = true;
+  }
+  std::shared_ptr<const view::Frame> last = lens_scheduler->LastFrame();
+  if (last && last->generation >= lens_min_gen && last != lens_shown) {
+    lens_shown = std::move(last);
+    t.lens_frame = true;
+    t.redraw = true;
+  }
+}
+
+void DeskHost::Impl::ComposeLens(HostTick& t) {
+  if (!lens_shown) {
+    composed_lens.reset();
+    composed_main.reset();
+    lens_composite.clear();
+    return;
+  }
+  const view::Viewport& live = desk->map_view().View();
+  const view::Lens& lens = desk->lens();
+  const view::PointF c = lens.Center(live);
+  view::Affine placement;
+  const bool placed = shown && view::PreviewTransform(shown->viewport, live, &placement);
+  const std::shared_ptr<const view::Frame> main = placed ? shown : nullptr;
+  const auto same = [](const view::Affine& a, const view::Affine& b) {
+    return a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d && a.tx == b.tx && a.ty == b.ty;
+  };
+  if (lens_shown == composed_lens && main == composed_main && c.x == composed_center.x &&
+      c.y == composed_center.y && (!main || same(placement, composed_placement)))
+    return;
+  view::CollarInput in;
+  in.lens = {lens_shown->rgba.data(), lens_shown->width, lens_shown->height,
+             static_cast<int>(lens_shown->rgba.size() / std::max(1, lens_shown->height))};
+  in.lens_side = lens_shown->viewport.WidthPt();
+  if (main) {
+    in.main = {main->rgba.data(), main->width, main->height,
+               static_cast<int>(main->rgba.size() / std::max(1, main->height))};
+    in.main_scale = main->viewport.DisplayScale();
+    in.main_placement = placement;
+  }
+  in.center = c;
+  in.radius = lens.Diameter(live) / 2.0;
+  in.collar = lens.OuterRadius(live) - in.radius;
+  in.magnification = lens.Magnification();
+  view::ComposeCollar(in, &lens_composite);
+  composed_lens = lens_shown;
+  composed_main = main;
+  composed_center = c;
+  composed_placement = placement;
+  t.lens_frame = true;
+  t.redraw = true;
 }
 
 std::string DeskHost::Impl::StatusLine() const {
@@ -631,12 +874,17 @@ DeskHost::DeskHost() : impl_(std::make_unique<Impl>()) {
   impl_->scheduler = std::make_unique<view::RenderScheduler>(
       [impl](const view::Viewport& v, uint64_t gen) { return impl->Render(v, gen); },
       [](std::shared_ptr<const view::Frame>) {});
+  impl_->lens_scheduler = std::make_unique<view::RenderScheduler>(
+      [impl](const view::Viewport& v, uint64_t gen) { return impl->RenderLens(v, gen); },
+      [](std::shared_ptr<const view::Frame>) {});
 }
 
 DeskHost::~DeskHost() {
   // Abandons the render in progress at its next check.
   impl_->latest_seq.store(UINT64_MAX);
   impl_->latest_base_seq.store(UINT64_MAX);
+  impl_->lens_abandon.store(true);
+  impl_->lens_scheduler.reset();
   impl_->scheduler.reset();
   for (int id : impl_->log_sinks) RemoveLogSink(id);
 }
@@ -876,6 +1124,7 @@ HostOptionsField DeskHost::OptionsFieldAt(int kind, int page, int field) const {
   out.max = f.spec.max;
   out.choice_count = static_cast<int>(f.spec.choices.size());
   out.directory = f.spec.path_kind == app::PathKind::kDirectory;
+  out.shipped_default = f.shipped_default;
   for (const auto& filter : f.spec.path_filters) {
     if (!out.path_patterns.empty()) out.path_patterns += ';';
     out.path_patterns += filter.second;
@@ -1159,6 +1408,188 @@ std::string DeskHost::RouteProfileReadout(double x_pt) const {
   return impl_->desk->route_profile().ReadoutAt(x_pt, impl_->profile_w, impl_->profile_h);
 }
 
+// MARK: Route key
+
+namespace {
+
+/// The key's row, or null when out of range.
+const RouteKeyEntry* KeyEntry(const Desk& desk, int group, int row) {
+  const std::vector<RouteKeyEntryGroup>& groups = desk.route_key().groups();
+  if (group < 0 || static_cast<size_t>(group) >= groups.size() || row < 0 ||
+      static_cast<size_t>(row) >= groups[group].rows.size())
+    return nullptr;
+  return &groups[group].rows[row];
+}
+
+const RouteKeyEntryGroup* KeyGroup(const Desk& desk, int group) {
+  const std::vector<RouteKeyEntryGroup>& groups = desk.route_key().groups();
+  if (group < 0 || static_cast<size_t>(group) >= groups.size()) return nullptr;
+  return &groups[group];
+}
+
+}  // namespace
+
+uint64_t DeskHost::RouteKeyGeneration() {
+  impl_->desk->UpdateRouteKey();
+  return impl_->desk->route_key().generation();
+}
+
+bool DeskHost::TakeRouteKeyRequest() {
+  const bool asked = impl_->shell.route_key_requested;
+  impl_->shell.route_key_requested = false;
+  return asked;
+}
+
+bool DeskHost::TakeRouteKeyHideRequest() {
+  const bool asked = impl_->shell.route_key_hide_requested;
+  impl_->shell.route_key_hide_requested = false;
+  return asked;
+}
+
+void DeskHost::SetRouteKeyShown(bool shown) { impl_->desk->SetRouteKeyShown(shown); }
+
+bool DeskHost::RouteKeyHasRoute() const { return impl_->desk->route_key().has_route(); }
+
+std::string DeskHost::RouteKeyProfile() const { return impl_->desk->route_key().profile(); }
+
+int DeskHost::RouteKeyGroupCount() const {
+  return static_cast<int>(impl_->desk->route_key().groups().size());
+}
+
+std::string DeskHost::RouteKeyGroupTitle(int group) const {
+  const RouteKeyEntryGroup* g = KeyGroup(*impl_->desk, group);
+  return g ? g->title : std::string();
+}
+
+std::string DeskHost::RouteKeyGroupSubtitle(int group) const {
+  const RouteKeyEntryGroup* g = KeyGroup(*impl_->desk, group);
+  return g ? g->subtitle : std::string();
+}
+
+int DeskHost::RouteKeyRowCount(int group) const {
+  const RouteKeyEntryGroup* g = KeyGroup(*impl_->desk, group);
+  return g ? static_cast<int>(g->rows.size()) : 0;
+}
+
+std::string DeskHost::RouteKeyRowLabel(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.label : std::string();
+}
+
+std::string DeskHost::RouteKeyRowDetail(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.detail : std::string();
+}
+
+std::string DeskHost::RouteKeyRowSentence(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.sentence : std::string();
+}
+
+std::string DeskHost::RouteKeyRowTier(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.tier_word : std::string();
+}
+
+int DeskHost::RouteKeyRowStopCount(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? static_cast<int>(e->row.stop_words.size()) : 0;
+}
+
+std::string DeskHost::RouteKeyRowStopWord(int group, int row, int stop) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  if (e == nullptr || stop < 0 || static_cast<size_t>(stop) >= e->row.stop_words.size())
+    return std::string();
+  return e->row.stop_words[stop];
+}
+
+int DeskHost::RouteKeyRowStop(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.stop : -1;
+}
+
+int DeskHost::RouteKeyRowDefaultStop(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.default_stop : -1;
+}
+
+bool DeskHost::RouteKeyRowAdjusted(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e != nullptr && e->adjusted;
+}
+
+bool DeskHost::RouteKeyRowLocked(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e != nullptr && e->row.locked;
+}
+
+std::string DeskHost::RouteKeyRowLockReason(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e ? e->row.lock_reason : std::string();
+}
+
+bool DeskHost::RouteKeyRowHasSwatch(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  return e != nullptr && e->has_swatch;
+}
+
+uint32_t DeskHost::RouteKeyRowSwatch(int group, int row) const {
+  const RouteKeyEntry* e = KeyEntry(*impl_->desk, group, row);
+  if (e == nullptr || !e->has_swatch) return 0;
+  const FvColor c = e->swatch;
+  return (uint32_t{c.r} << 24) | (uint32_t{c.g} << 16) | (uint32_t{c.b} << 8) | c.a;
+}
+
+std::string DeskHost::SetRouteKeyStop(int group, int row, int stop) {
+  if (group < 0 || row < 0) return "The route key has no such row.";
+  return impl_->desk->SetRouteKeyStop(static_cast<size_t>(group), static_cast<size_t>(row), stop)
+      .message;
+}
+
+bool DeskHost::RouteKeyAdjusted() const { return impl_->desk->route_key().adjusted(); }
+
+std::string DeskHost::ResetRouteKey() { return impl_->desk->ResetRouteKey().message; }
+
+int DeskHost::RouteKeyColoring() const {
+  return static_cast<int>(impl_->desk->route_key().coloring());
+}
+
+std::string DeskHost::SetRouteKeyColoring(int coloring) {
+  if (coloring < 0 || coloring > static_cast<int>(RouteColoring::kPathType))
+    return "No such colouring.";
+  return impl_->desk->SetRouteKeyColoring(static_cast<RouteColoring>(coloring)).message;
+}
+
+bool DeskHost::RouteKeySlopeEnabled() const { return impl_->desk->route_key().slope_enabled(); }
+
+std::string DeskHost::RouteKeySlopeReason() const {
+  return impl_->desk->route_key().slope_reason();
+}
+
+namespace {
+
+/// The legend's grades: steep and gentle descent, level, then climbs from
+/// gentle to steep (`RouteOverlay::SlopeColor`'s thresholds).
+const double kSlopeLegendGrades[] = {
+    -RouteOverlay::kSlopeSteepDescentPercent, -RouteOverlay::kSlopeFlatPercent, 0.0,
+    RouteOverlay::kSlopeFlatPercent, RouteOverlay::kSlopeEasyPercent,
+    RouteOverlay::kSlopeSteepPercent};
+constexpr int kSlopeLegendStops = static_cast<int>(std::size(kSlopeLegendGrades));
+
+}  // namespace
+
+int DeskHost::RouteKeySlopeStopCount() const { return kSlopeLegendStops; }
+
+double DeskHost::RouteKeySlopeStopGrade(int stop) const {
+  return stop >= 0 && stop < kSlopeLegendStops ? kSlopeLegendGrades[stop] : 0.0;
+}
+
+uint32_t DeskHost::RouteKeySlopeStopColor(int stop) const {
+  if (stop < 0 || stop >= kSlopeLegendStops) return 0;
+  const FvColor c = RouteOverlay::SlopeColor(kSlopeLegendGrades[stop], FvColor{0, 0, 0, 0});
+  return (uint32_t{c.r} << 24) | (uint32_t{c.g} << 16) | (uint32_t{c.b} << 8) | c.a;
+}
+
 // MARK: Feature form
 
 namespace {
@@ -1178,6 +1609,11 @@ bool DeskHost::TakeFeatureFormRequest() {
 }
 
 bool DeskHost::FeatureFormOpen() const { return impl_->desk->feature_form() != nullptr; }
+
+bool DeskHost::FeatureFormViewOnly() const {
+  const auto& form = impl_->desk->feature_form();
+  return form != nullptr && form->view_only();
+}
 
 std::string DeskHost::FeatureFormTitle() const {
   const auto& form = impl_->desk->feature_form();
@@ -2414,6 +2850,51 @@ std::string DeskHost::DeleteRule(int row, int rule) {
   return impl_->EditRules([&](Desk& d) { return d.DeleteRule(Index(row), Index(rule)); });
 }
 
+// MARK: Sublayers
+
+namespace {
+
+const SublayerRow* SublayerOf(const LayerRow* r, int sub) {
+  if (r == nullptr || sub < 0 || sub >= static_cast<int>(r->sublayers.size())) return nullptr;
+  return &r->sublayers[static_cast<size_t>(sub)];
+}
+
+}  // namespace
+
+int DeskHost::SublayerCount(int row) const {
+  const LayerRow* r = impl_->Row(row);
+  return r != nullptr ? static_cast<int>(r->sublayers.size()) : 0;
+}
+
+std::string DeskHost::SublayerLabel(int row, int sub) const {
+  const SublayerRow* s = SublayerOf(impl_->Row(row), sub);
+  return s != nullptr ? s->label : std::string();
+}
+
+std::string DeskHost::SublayerDetail(int row, int sub) const {
+  const SublayerRow* s = SublayerOf(impl_->Row(row), sub);
+  return s != nullptr ? s->detail : std::string();
+}
+
+int DeskHost::SublayerDepth(int row, int sub) const {
+  const SublayerRow* s = SublayerOf(impl_->Row(row), sub);
+  return s != nullptr ? s->depth : 0;
+}
+
+int DeskHost::SublayerShown(int row, int sub) const {
+  const SublayerRow* s = SublayerOf(impl_->Row(row), sub);
+  return s != nullptr ? s->shown : 0;
+}
+
+bool DeskHost::SublayerHasChildren(int row, int sub) const {
+  const SublayerRow* s = SublayerOf(impl_->Row(row), sub);
+  return s != nullptr && s->has_children;
+}
+
+std::string DeskHost::SetSublayerShown(int row, int sub, bool shown) {
+  return impl_->EditRules([&](Desk& d) { return d.SetSublayerShown(Index(row), Index(sub), shown); });
+}
+
 int DeskHost::RuleMenuEntryCount() const { return EntryCount(impl_->desk->RuleMenu()); }
 HostMenuEntry DeskHost::RuleMenuEntryAt(int index) const { return EntryAt(impl_->desk->RuleMenu(), index); }
 
@@ -3172,6 +3653,425 @@ std::string DeskHost::LoadToolConfig(const std::string& path) {
   return impl_->desk->LoadToolConfig(path.empty() ? DefaultToolConfigPath() : path).message;
 }
 
+// MARK: Pack builder
+
+void DeskHost::EnablePackBuilder(const std::string& defaults_dir) {
+  const std::filesystem::path dir =
+      defaults_dir.empty() ? std::filesystem::path(AppDataDir()) / "pack-builder"
+                           : std::filesystem::path(defaults_dir);
+  pack::PackDefaults d;
+  d.ini_template = (dir / "pippin.ini").string();
+  d.ini_schema = (dir / "pippin-ini.schema.json").string();
+  d.rules = (dir / "bike-weights-city.json").string();
+  // The map styles are staged beside pack-builder/, in osm-styles/.
+  std::filesystem::path base = dir.lexically_normal();
+  if (base.filename().empty()) base = base.parent_path();
+  d.style_light = (base.parent_path() / "osm-styles/osm-bike-style.json").string();
+  d.style_dark = (base.parent_path() / "osm-styles/osm-bike-style-dark.json").string();
+  d.font = (dir / "fonts/DejaVuSans.ttf").string();
+  d.font_licence = (dir / "fonts/LICENSE_DEJAVU").string();
+  d.tilemaker_config = (dir / "config-peregrine.json").string();
+  d.tilemaker_process = (dir / "process-peregrine.lua").string();
+  std::error_code ec;
+  if (std::filesystem::is_directory(dir / "maki", ec)) d.palette_dir = (dir / "maki").string();
+  impl_->desk->SetPackDefaults(std::move(d));
+  impl_->shell.pack_builder = true;
+  impl_->desk->Refresh();
+}
+
+bool DeskHost::TakePackBuilderRequest() {
+  const bool asked = impl_->shell.pack_builder_requested;
+  impl_->shell.pack_builder_requested = false;
+  return asked;
+}
+
+namespace {
+
+std::string ZoomText(int z) { return z < 0 ? std::string() : std::to_string(z); }
+
+/// "" is unset (-1); anything else must be a zoom 0–24.
+bool ParseZoom(const std::string& text, int* z) {
+  if (text.empty()) {
+    *z = -1;
+    return true;
+  }
+  char* end = nullptr;
+  const long v = std::strtol(text.c_str(), &end, 10);
+  if (end == text.c_str() || *end != '\0' || v < 0 || v > 24) return false;
+  *z = static_cast<int>(v);
+  return true;
+}
+
+}  // namespace
+
+std::string DeskHost::PackField(int field) const {
+  const pack::PackJob& j = impl_->desk->PackBuilder()->job();
+  switch (field) {
+    case kPackName: return j.name;
+    case kPackTiles: return j.tiles_source;
+    case kPackGraph: return j.graph_sources.empty() ? std::string() : j.graph_sources.front();
+    case kPackStyleLight: return j.style_light;
+    case kPackStyleDark: return j.style_dark;
+    case kPackRules: return j.rules;
+    case kPackTides: return j.tides;
+    case kPackMinZoom: return ZoomText(j.tiles_min_zoom);
+    case kPackMaxZoom: return ZoomText(j.tiles_max_zoom);
+    default: return std::string();
+  }
+}
+
+std::string DeskHost::PackFieldDefault(int field) const {
+  const PackBuilderModel& m = *impl_->desk->PackBuilder();
+  switch (field) {
+    case kPackStyleLight: return PackBuilderModel::DefaultText(m.defaults().style_light);
+    case kPackStyleDark: return PackBuilderModel::DefaultText(m.defaults().style_dark);
+    case kPackRules: return PackBuilderModel::DefaultText(m.defaults().rules);
+    default: return std::string();
+  }
+}
+
+std::string DeskHost::SetPackField(int field, const std::string& value) {
+  PackBuilderModel& m = *impl_->desk->PackBuilder();
+  pack::PackJob j = m.job();
+  switch (field) {
+    case kPackName: j.name = value; break;
+    case kPackTiles:
+      j.tiles_source = value;
+      if (!value.empty()) j.sources_mode = pack::SourcesMode::kManual;
+      break;
+    case kPackGraph:
+      j.graph_sources.clear();
+      if (!value.empty()) j.graph_sources.push_back(value);
+      if (!value.empty()) j.sources_mode = pack::SourcesMode::kManual;
+      break;
+    case kPackStyleLight: j.style_light = value; break;
+    case kPackStyleDark: j.style_dark = value; break;
+    case kPackRules: j.rules = value; break;
+    case kPackTides: j.tides = value; break;
+    case kPackMinZoom:
+      if (!ParseZoom(value, &j.tiles_min_zoom)) return "the lowest zoom must be a whole number 0–24";
+      break;
+    case kPackMaxZoom:
+      if (!ParseZoom(value, &j.tiles_max_zoom)) return "the highest zoom must be a whole number 0–24";
+      break;
+    default: return "no such field";
+  }
+  if (PackField(field) == value) return std::string();
+  m.SetJob(std::move(j));
+  return std::string();
+}
+
+namespace {
+
+HostPackSetting HostSetting(const PackSetting& p) {
+  HostPackSetting h;
+  const pack::IniKeySpec& spec = *p.spec;
+  h.key = spec.key;
+  h.label = spec.label;
+  h.help = spec.help;
+  h.unit = spec.unit;
+  const bool choice = !p.choices.empty() || spec.type == pack::IniType::kEnum;
+  switch (spec.type) {
+    case pack::IniType::kBool: h.kind = "bool"; break;
+    case pack::IniType::kInt: h.kind = "int"; break;
+    case pack::IniType::kReal: h.kind = "real"; break;
+    default: h.kind = "string"; break;
+  }
+  if (choice) h.kind = "choice";
+  h.text = p.text;
+  h.set = p.set;
+  h.optional = spec.optional;
+  h.overridden = p.overridden;
+  h.has_min = spec.min.has_value();
+  h.has_max = spec.max.has_value();
+  h.min = spec.min.value_or(0);
+  h.max = spec.max.value_or(0);
+  if (spec.optional && spec.default_literal) h.placeholder = pack::IniTextFromLiteral(spec, *spec.default_literal);
+  for (const pack::IniChoice& c : p.choices) {
+    if (!h.choice_values.empty()) {
+      h.choice_values += '\n';
+      h.choice_labels += '\n';
+    }
+    h.choice_values += c.value;
+    h.choice_labels += c.label;
+  }
+  return h;
+}
+
+}  // namespace
+
+int DeskHost::PackSettingsPageCount() const {
+  return static_cast<int>(impl_->desk->PackBuilder()->SettingsPages().size());
+}
+
+HostPackPage DeskHost::PackSettingsPageAt(int index) const {
+  const auto pages = impl_->desk->PackBuilder()->SettingsPages();
+  if (index < 0 || index >= static_cast<int>(pages.size())) return {};
+  const PackSettingsPage& p = pages[static_cast<size_t>(index)];
+  return HostPackPage{p.id, p.title, p.available, p.note};
+}
+
+int DeskHost::PackSettingCount(const std::string& page) const {
+  return static_cast<int>(impl_->desk->PackBuilder()->Settings(page).size());
+}
+
+HostPackSetting DeskHost::PackSettingAt(const std::string& page, int index) const {
+  const auto settings = impl_->desk->PackBuilder()->Settings(page);
+  if (index < 0 || index >= static_cast<int>(settings.size())) return {};
+  return HostSetting(settings[static_cast<size_t>(index)]);
+}
+
+std::string DeskHost::SetPackSetting(const std::string& key, const std::string& text) {
+  Status st = impl_->desk->PackBuilder()->SetSetting(key, text);
+  return st.ok() ? std::string() : st.message;
+}
+
+void DeskHost::ResetPackSetting(const std::string& key) { impl_->desk->PackBuilder()->ResetSetting(key); }
+
+bool DeskHost::PackBeach() const { return impl_->desk->PackBuilder()->job().graph_beach; }
+
+void DeskHost::SetPackBeach(bool beach) {
+  PackBuilderModel& m = *impl_->desk->PackBuilder();
+  if (m.job().graph_beach == beach) return;
+  pack::PackJob j = m.job();
+  j.graph_beach = beach;
+  m.SetJob(std::move(j));
+}
+
+bool DeskHost::PackTidesNoaa() const { return impl_->desk->PackBuilder()->tides_noaa(); }
+
+void DeskHost::SetPackTidesNoaa(bool on) { impl_->desk->PackBuilder()->SetTidesNoaa(on); }
+
+std::string DeskHost::PackTideStation() const { return impl_->desk->PackBuilder()->tides_station(); }
+
+void DeskHost::SetPackTideStation(const std::string& id) { impl_->desk->PackBuilder()->SetTidesStation(id); }
+
+std::string DeskHost::PackTideStationId() const {
+  const auto& s = impl_->desk->PackBuilder()->tide_station();
+  return s ? s->station.id : std::string();
+}
+
+std::string DeskHost::PackTideStationName() const {
+  const auto& s = impl_->desk->PackBuilder()->tide_station();
+  return s ? s->station.name : std::string();
+}
+
+std::string DeskHost::PackTideStationText() const { return impl_->desk->PackBuilder()->TideStationText(); }
+
+bool DeskHost::PackBoundsValid() const { return impl_->desk->PackBuilder()->bounds().Valid(); }
+
+double DeskHost::PackBound(int side) const {
+  const pack::PackBounds& b = impl_->desk->PackBuilder()->bounds();
+  switch (side) {
+    case 0: return b.west;
+    case 1: return b.south;
+    case 2: return b.east;
+    default: return b.north;
+  }
+}
+
+std::string DeskHost::SetPackBounds(double west, double south, double east, double north) {
+  pack::PackBounds b{std::min(west, east), std::min(south, north), std::max(west, east),
+                     std::max(south, north)};
+  if (!b.Valid()) return "the area must have width and height and lie within ±180°, ±90°";
+  // The area overlay draws the bounds on the render worker.
+  Impl::StackEdit edit(*impl_);
+  impl_->desk->PackBuilder()->SetBounds(b);
+  return std::string();
+}
+
+int DeskHost::PackOverlayCount() const {
+  return static_cast<int>(impl_->desk->PackBuilder()->OverlayRows().size());
+}
+
+HostPackOverlay DeskHost::PackOverlayAt(int row) const {
+  const std::vector<PackOverlayRow> rows = impl_->desk->PackBuilder()->OverlayRows();
+  if (row < 0 || row >= static_cast<int>(rows.size())) return {};
+  const PackOverlayRow& r = rows[static_cast<size_t>(row)];
+  return HostPackOverlay{r.path, r.table, r.label, static_cast<int>(r.role), r.can_layer, r.can_points, r.open};
+}
+
+bool DeskHost::SetPackOverlayRole(int row, int role) {
+  if (row < 0 || role < kPackNotInPack || role > kPackPoints) return false;
+  return impl_->desk->PackBuilder()->SetOverlayRole(static_cast<size_t>(row), static_cast<PackRole>(role)).ok();
+}
+
+std::string DeskHost::PackStylesText() const { return impl_->desk->PackBuilder()->StylesText(); }
+std::string DeskHost::PackRulesAdjustmentText() const {
+  return impl_->desk->PackBuilder()->RulesAdjustmentText();
+}
+
+bool DeskHost::PackIncludeElevation() const { return impl_->desk->PackBuilder()->include_elevation(); }
+
+void DeskHost::SetPackIncludeElevation(bool on) { impl_->desk->PackBuilder()->SetIncludeElevation(on); }
+
+std::string DeskHost::PackElevationText() const { return impl_->desk->PackBuilder()->ElevationText(); }
+
+std::string DeskHost::PackProblems() const {
+  std::string out;
+  for (const std::string& p : impl_->desk->PackBuilder()->Problems())
+    out += (out.empty() ? "" : "\n") + p;
+  return out;
+}
+
+int DeskHost::PackWarningCount() const {
+  return static_cast<int>(impl_->desk->PackBuilder()->Warnings().size());
+}
+
+std::string DeskHost::PackWarningAt(int i) const {
+  const std::vector<std::string> w = impl_->desk->PackBuilder()->Warnings();
+  return i >= 0 && i < static_cast<int>(w.size()) ? w[static_cast<size_t>(i)] : std::string();
+}
+
+int64_t DeskHost::PackEstimatedTiles() const { return impl_->desk->PackBuilder()->EstimatedTiles(); }
+
+std::string DeskHost::PackEstimateText() const { return impl_->desk->PackBuilder()->EstimateText(); }
+
+bool DeskHost::PackTilesFromOsm() const { return impl_->desk->PackBuilder()->TilesFromOsm(); }
+
+bool DeskHost::PackSourcesFromCatalog() const {
+  return impl_->desk->PackBuilder()->sources_mode() == pack::SourcesMode::kCatalog;
+}
+
+void DeskHost::SetPackSourcesFromCatalog(bool on) {
+  impl_->desk->PackBuilder()->SetSourcesMode(on ? pack::SourcesMode::kCatalog : pack::SourcesMode::kManual);
+}
+
+namespace {
+
+bool OsmTileBuildRunning(const Desk& desk) {
+  const OsmTileBuild* t = desk.osm_tile_build();
+  return t != nullptr && !t->Progress().finished;
+}
+
+}  // namespace
+
+std::string DeskHost::PackSourcesText() const {
+  const PackBuilderModel& m = *impl_->desk->PackBuilder();
+  std::string text = m.SourcesText();
+  if (m.NeedsTileBuild() && OsmTileBuildRunning(*impl_->desk)) text += " (building now)";
+  return text;
+}
+
+bool DeskHost::PackCanBuildTiles() const {
+  return impl_->desk->PackBuilder()->NeedsTileBuild() && !OsmTileBuildRunning(*impl_->desk);
+}
+
+std::string DeskHost::BuildPackTiles() { return impl_->desk->BuildOsmTiles().message; }
+
+std::string DeskHost::PackTilemaker() const { return impl_->desk->PackBuilder()->tilemaker(); }
+
+void DeskHost::SetPackTilemaker(const std::string& path) {
+  impl_->desk->PackBuilder()->SetTilemaker(path);
+}
+
+std::string DeskHost::PackTilemakerDir() const { return impl_->desk->PackBuilder()->tilemaker_dir(); }
+
+void DeskHost::SetPackTilemakerDir(const std::string& dir) {
+  impl_->desk->PackBuilder()->SetTilemakerDir(dir);
+}
+
+std::string DeskHost::OpenPackJob(const std::string& path) {
+  Impl::StackEdit edit(*impl_);
+  return impl_->desk->PackBuilder()->Open(path).message;
+}
+
+std::string DeskHost::SavePackJob(const std::string& path) {
+  return impl_->desk->PackBuilder()->Save(path).message;
+}
+
+std::string DeskHost::PackJobPath() const { return impl_->desk->PackBuilder()->job_path(); }
+
+bool DeskHost::PackJobDirty() const { return impl_->desk->PackBuilder()->dirty(); }
+
+std::string DeskHost::EditPackArea(bool on) {
+  Impl::StackEdit edit(*impl_);
+  return impl_->desk->EditPackArea(on).message;
+}
+
+bool DeskHost::EditingPackArea() const { return impl_->desk->EditingPackArea(); }
+
+std::string DeskHost::StartPackBuild(const std::string& out_dir, bool zip) {
+  return impl_->desk->PackBuilder()->StartBuild(out_dir, zip).message;
+}
+
+bool DeskHost::PackBuildActive() const { return impl_->desk->PackBuilder()->Building(); }
+
+double DeskHost::PackBuildFraction() const {
+  const PackBuildJob* b = impl_->desk->PackBuilder()->build();
+  return b == nullptr ? 0.0 : b->Progress().fraction;
+}
+
+std::string DeskHost::PackBuildStep() const {
+  const PackBuildJob* b = impl_->desk->PackBuilder()->build();
+  return b == nullptr ? std::string() : b->Progress().step;
+}
+
+void DeskHost::CancelPackBuild() { impl_->desk->PackBuilder()->CancelBuild(); }
+
+std::string DeskHost::PackBuildSummary() const {
+  const PackBuildJob* b = impl_->desk->PackBuilder()->build();
+  return b == nullptr || !b->Progress().finished ? std::string() : b->Summary();
+}
+
+bool DeskHost::PackBuildSucceeded() const {
+  const PackBuildJob* b = impl_->desk->PackBuilder()->build();
+  return b != nullptr && b->Progress().finished && b->result().ok();
+}
+
+std::string DeskHost::PackBuildOutput() const {
+  return PackBuildSucceeded() ? impl_->desk->PackBuilder()->build()->report().pack_dir : std::string();
+}
+
+void DeskHost::ClosePackBuilder() { EditPackArea(false); }
+
+// MARK: Pack session
+
+void DeskHost::EnablePackSession() {
+  impl_->shell.pack_session = true;
+  impl_->desk->Refresh();
+}
+
+bool DeskHost::TakeOpenPackRequest() {
+  const bool asked = impl_->shell.open_pack_requested;
+  impl_->shell.open_pack_requested = false;
+  return asked;
+}
+
+std::string DeskHost::OpenPack(const std::string& path) {
+  Status s;
+  {
+    Impl::StackEdit edit(*impl_);
+    s = impl_->desk->OpenPack(path);
+  }
+  if (!s.ok()) {
+    FV_LOG_ERROR("pack " << path << ": " << s.message);
+    return s.message;
+  }
+  FV_LOG_INFO("pack session: " << impl_->desk->open_pack()->dir);
+  return std::string();
+}
+
+void DeskHost::ClosePack() {
+  {
+    Impl::StackEdit edit(*impl_);
+    impl_->desk->ClosePack();
+  }
+}
+
+std::string DeskHost::PackSessionName() const {
+  const PackContents* p = impl_->desk->open_pack();
+  return p ? p->manifest.name : std::string();
+}
+
+std::string DeskHost::PackSessionProblems() const {
+  std::string out;
+  for (const std::string& p : impl_->desk->pack_problems()) out += (out.empty() ? "" : "\n") + p;
+  return out;
+}
+
+void DeskHost::SetDarkAppearance(bool dark) { impl_->desk->SetDarkAppearance(dark); }
+
 bool DeskHost::TakeOverlayManagerRequest() {
   const bool asked = impl_->shell.overlay_manager_requested;
   impl_->shell.overlay_manager_requested = false;
@@ -3256,6 +4156,10 @@ std::string DeskHost::RemovePackage(const std::string& id) {
 bool DeskHost::JobActive() const { return impl_->desk->Building(); }
 
 double DeskHost::JobFraction() const {
+  if (const OsmTileBuild* t = impl_->desk->osm_tile_build()) {
+    const OsmTileProgress p = t->Progress();
+    return p.total > 0 ? static_cast<double>(p.done) / p.total : 0.0;
+  }
   if (const EncImportJob* j = impl_->desk->enc_import()) return j->Progress().fraction;
   const CatalogBuild* b = impl_->desk->catalog_build();
   if (b == nullptr) return 0.0;
@@ -3264,6 +4168,12 @@ double DeskHost::JobFraction() const {
 }
 
 std::string DeskHost::JobText() const {
+  if (const OsmTileBuild* t = impl_->desk->osm_tile_build()) {
+    const OsmTileProgress p = t->Progress();
+    if (p.current.empty()) return "Building OSM tiles";
+    return "Building OSM tiles: " + p.current + " (" + std::to_string(p.done + 1) + " of " +
+           std::to_string(p.total) + ")";
+  }
   if (const EncImportJob* j = impl_->desk->enc_import()) {
     const EncImportProgress p = j->Progress();
     return p.current.empty() ? std::string("Importing ENC charts") : "Importing " + p.current;
@@ -3277,6 +4187,38 @@ std::string DeskHost::JobText() const {
 }
 
 void DeskHost::CancelJob() { impl_->desk->CancelCatalogBuild(); }
+
+std::string DeskHost::BuildOsmTiles() { return impl_->desk->BuildOsmTiles().message; }
+
+bool DeskHost::JobIsOsmTiles() const { return impl_->desk->osm_tile_build() != nullptr; }
+
+// MARK: OSM tile files
+
+std::string DeskHost::OsmTileProfile() const { return impl_->desk->OsmTileProfile(); }
+
+std::string DeskHost::OsmTileConfig() const { return impl_->desk->OsmTileConfig(); }
+
+void DeskHost::SetOsmTileProfile(const std::string& path) {
+  impl_->desk->SetOsmTileFiles(path, impl_->desk->OsmTileConfig());
+}
+
+void DeskHost::SetOsmTileConfig(const std::string& path) {
+  impl_->desk->SetOsmTileFiles(impl_->desk->OsmTileProfile(), path);
+}
+
+bool DeskHost::TakeOsmTileFilesChange() { return impl_->desk->TakeOsmTileFilesChange(); }
+
+std::string DeskHost::RegenerateOsmTiles() {
+  Impl& m = *impl_;
+  Status s;
+  {
+    // The rescan changes the catalog's rows under the same path.
+    Impl::StackEdit edit(m);
+    s = m.desk->RegenerateOsmTiles();
+    ++m.catalog_epoch;
+  }
+  return s.message;
+}
 
 // MARK: Surface and input
 
@@ -3332,6 +4274,102 @@ void DeskHost::Impl::HoverBaseMap() {
   desk->SetMapHint(hint);
 }
 
+std::optional<app::ItemInfoSheet> DeskHost::Impl::MapInfoAt(double x, double y) {
+  const view::Viewport now = desk->map_view().View();
+  if (!now.HasSurface()) return std::nullopt;
+  MapInfoInputs in;
+  std::string product_format;
+  in.scale_denom = now.ScaleDenom();
+  GeoPoint g;
+  if (now.Projection().SurfaceToGeo(x * now.DisplayScale(), y * now.DisplayScale(), &g).ok())
+    in.position = g;
+  {
+    std::lock_guard<std::mutex> lock(base_mu);
+    if (!have_base_view || !base_has_product) return std::nullopt;
+    in.product = base_product.format + " " + base_product.series_key;
+    product_format = base_product.format;
+    in.tile_zoom = base.LastTileZoom();
+    double bx = 0, by = 0;
+    if (in.position && base_view.Projection().GeoToSurface(*in.position, &bx, &by).ok()) {
+      const PixelPoint p{static_cast<int>(std::lround(bx)), static_cast<int>(std::lround(by))};
+      in.features = base.FeaturesAt(p, kMapInfoTolerancePt * base_view.DisplayScale(),
+                                    kMapInfoMaxFeatures);
+      if (const std::shared_ptr<Catalog>& catalog = base.catalog()) {
+        in.has_catalog = true;
+        CollectMapInfoFrames(*catalog, bx, by, *in.position, &in.frames);
+      }
+    }
+  }
+  // File reads stay outside base_mu so a slow disk never holds up the render worker.
+  for (MapInfoFrame& f : in.frames) {
+    const FormatFactories* format = FindFormat(f.row.format);
+    if (format == nullptr || !format->describe_frame) continue;
+    const Status s = format->describe_frame(f.row.path, &f.metadata);
+    if (!s.ok()) f.metadata_error = s.message.empty() ? "could not be read" : s.message;
+  }
+  app::ItemInfoSheet sheet = MapInfoSheet(in);
+  const MapGroup* group = desk->CurrentGroup();
+  sheet.source = group != nullptr && !group->title.empty() ? group->title : product_format;
+  return sheet;
+}
+
+void DeskHost::Impl::CollectMapInfoFrames(const Catalog& catalog, double bx, double by,
+                                          const GeoPoint& at,
+                                          std::vector<MapInfoFrame>* frames) const {
+  GeoRect rect{at, at};
+  const double t = kMapInfoTolerancePt * base_view.DisplayScale();
+  GeoPoint a, b;
+  if (base_view.Projection().SurfaceToGeo(bx - t, by + t, &a).ok() &&
+      base_view.Projection().SurfaceToGeo(bx + t, by - t, &b).ok()) {
+    rect.ll = GeoPoint{std::min(a.lat, b.lat), std::min(a.lon, b.lon)};
+    rect.ur = GeoPoint{std::max(a.lat, b.lat), std::max(a.lon, b.lon)};
+  }
+  std::vector<CoverageRow> rows;
+  if (!catalog.SelectByGeoRect(rect, &rows, base_product.series_id).ok()) return;
+  if (rows.size() > kMapInfoMaxFrames) rows.resize(kMapInfoMaxFrames);
+  std::vector<SeriesRow> series;
+  catalog.Series(&series);
+  for (CoverageRow& r : rows) {
+    MapInfoFrame f;
+    for (const SeriesRow& sr : series)
+      if (sr.id == r.series_id) f.series_label = sr.display_name;
+    f.row = std::move(r);
+    frames->push_back(std::move(f));
+  }
+}
+
+std::optional<app::ItemInfoSheet> DeskHost::Impl::RoadInfoAt(double x, double y) const {
+  const RoutePlanner* planner = desk->route_planner();
+  if (planner == nullptr) return std::nullopt;
+  const std::shared_ptr<const routing::RoadGraph> graph = planner->graph();
+  if (!graph) return std::nullopt;
+  const view::Viewport now = desk->map_view().View();
+  if (!now.HasSurface()) return std::nullopt;
+  const double s = now.DisplayScale();
+  GeoPoint at, edge;
+  if (!now.Projection().SurfaceToGeo(x * s, y * s, &at).ok() ||
+      !now.Projection().SurfaceToGeo((x + kMapInfoRoadTolerancePt) * s, y * s, &edge).ok())
+    return std::nullopt;
+  const double reach_m = routing::GreatCircleMeters(at.lat, at.lon, edge.lat, edge.lon);
+  routing::RoadGraph::ArcSnap snap;
+  if (!graph->NearestArcPoint(at, reach_m, &snap)) return std::nullopt;
+
+  app::ItemInfoSheet sheet;
+  sheet.source = "Road Network";
+  const routing::RoadArc& arc = graph->arc(snap.arc);
+  if (arc.name != 0) {
+    sheet.title = graph->name(arc.name);
+  } else {
+    const char* klass = routing::RoadClassName(arc.klass);
+    sheet.title = klass != nullptr && *klass != '\0' ? klass : "Road";
+  }
+  sheet.rows.push_back(app::InfoRow{"Location", "Position", app::FormatInfoPosition(at)});
+  AppendRoadArcRows(*graph, snap, "Road network", &sheet.rows);
+  if (!planner->graph_path().empty())
+    sheet.rows.push_back(app::InfoRow{"Road network", "Graph file", planner->graph_path()});
+  return sheet;
+}
+
 std::string DeskHost::HoverToolTip() const { return impl_->desk->HoverToolTip(); }
 
 void DeskHost::PointerDown(double x, double y) { PointerDown(x, y, false); }
@@ -3380,10 +4418,22 @@ int DeskHost::OpenMapMenu(double x, double y) {
   Impl& m = *impl_;
   m.map_menu.clear();
   app::MenuNode root;
+  std::vector<GetInfoSource> info;
   {
     Impl::StackEdit edit(m);
-    root = m.desk->MapContextMenu(x, y);
+    root = m.desk->MapContextMenu(x, y, &info);
   }
+  // After the stack edit: `base_mu` is never taken while the stack is held.
+  // The road network and the base map lie under every overlay, in that order.
+  for (std::optional<app::ItemInfoSheet> sheet : {m.RoadInfoAt(x, y), m.MapInfoAt(x, y)}) {
+    if (!sheet) continue;
+    std::string name = sheet->source;
+    info.push_back(GetInfoSource{std::move(name), std::string(),
+                                 [desk = m.desk.get(), sheet = std::move(*sheet)] {
+                                   desk->ShowItemInfo(sheet);
+                                 }});
+  }
+  AppendGetInfo(&root, info);
   FlattenMapMenu(root, 0, &m.map_menu);
   return static_cast<int>(m.map_menu.size());
 }
@@ -3512,6 +4562,12 @@ HostTick DeskHost::Tick() {
     m.desk->PollCatalogBuild();
     t.job_changed = true;
     ++m.catalog_epoch;  // the catalog's rows changed under the same path
+  } else if (m.desk->OsmTileSetLanded()) {
+    // A tile set landed mid-build: its row now points at drawable tiles.
+    Impl::StackEdit edit(m);
+    m.desk->PollOsmTileSets();
+    t.job_changed = true;
+    ++m.catalog_epoch;
   }
   std::string job = m.JobLine();
   if (job != m.ticked_job) {
@@ -3535,6 +4591,8 @@ HostTick DeskHost::Tick() {
   if (m.shell.ownship_requested) t.ownship_requested = true;
   if (m.shell.layers_requested) t.layers_requested = true;
   if (m.shell.layers_hide_requested) t.layers_hide_requested = true;
+  if (m.shell.route_key_requested) t.route_key_requested = true;
+  if (m.shell.route_key_hide_requested) t.route_key_hide_requested = true;
   if (m.shell.find_requested) t.find_requested = true;
   if (m.shell.web_requested) t.web_requested = true;
   if (m.desk->web_connection().Poll()) t.web_changed = true;
@@ -3553,6 +4611,27 @@ HostTick DeskHost::Tick() {
   if (m.shell.rule_filter_requested) t.rule_filter_requested = true;
   if (m.shell.rule_style_requested) t.rule_style_requested = true;
   if (m.shell.overlay_manager_requested) t.overlay_manager_requested = true;
+  if (m.shell.pack_builder_requested) t.pack_builder_requested = true;
+  if (m.shell.open_pack_requested) t.open_pack_requested = true;
+  {
+    const PackContents* pack = m.desk->open_pack();
+    const std::string dir = pack ? pack->dir : std::string();
+    if (dir != m.ticked_pack_dir) {
+      m.ticked_pack_dir = dir;
+      t.pack_session_changed = true;
+    }
+  }
+  if (m.shell.pack_builder) {
+    m.desk->RefreshPackOffers();
+    m.desk->PackBuilder()->PollTideStation();
+    const PackBuilderModel& pb = *m.desk->PackBuilder();
+    const bool building = pb.Building();
+    if (pb.generation() != m.ticked_pack_gen || building || building != m.ticked_pack_building) {
+      m.ticked_pack_gen = pb.generation();
+      m.ticked_pack_building = building;
+      t.pack_builder_changed = true;
+    }
+  }
   const int table_row = m.desk->SelectedTableRow();
   if (m.desk->FeatureViewsGeneration() != m.ticked_features_gen || table_row != m.ticked_table_row) {
     m.ticked_features_gen = m.desk->FeatureViewsGeneration();
@@ -3582,6 +4661,12 @@ HostTick DeskHost::Tick() {
   if (m.desk->OwnshipPanelGeneration() != m.ticked_ownship_gen) {
     m.ticked_ownship_gen = m.desk->OwnshipPanelGeneration();
     t.ownship_changed = true;
+  }
+  if (m.desk->RouteDragPending()) {
+    // A leg query for a dragged waypoint finished or is due to start; a new
+    // preview requests the redraw below.
+    Impl::StackEdit edit(m);
+    m.desk->PollRouteDrag();
   }
   m.desk->FlushOverlayRedraw();
   if (m.shell.invalidate.exchange(false)) {
@@ -3656,14 +4741,20 @@ HostTick DeskHost::Tick() {
     m.requested_any = true;
     t.redraw = true;
   }
+  m.TickLens(t, key, epoch);
   std::shared_ptr<const view::Frame> last = m.scheduler->LastFrame();
   if (last != m.shown) {
     m.shown = std::move(last);
     t.new_frame = true;
     t.redraw = true;
+    {
+      std::lock_guard<std::mutex> zoom_lock(m.tile_zoom_mu);
+      m.desk->SetBaseTileZoom(m.drawn_tile_zoom);
+    }
     // The base map under a still pointer may have changed with the frame.
     if (m.have_hover) m.HoverBaseMap();
   }
+  m.ComposeLens(t);
   std::string status = m.StatusLine() + StatusPosition() + '\n' + StatusElevation() + '\n' +
                        m.desk->CurrentStatus().feedback + '\n' + m.desk->HoverToolTip();
   if (status != m.status_cache) {
@@ -3708,9 +4799,61 @@ FramePlacement DeskHost::Placement() const {
   return p;
 }
 
-void DeskHost::WaitForRender() { impl_->scheduler->WaitIdle(); }
+void DeskHost::WaitForRender() {
+  impl_->scheduler->WaitIdle();
+  impl_->lens_scheduler->WaitIdle();
+}
 
 uint64_t DeskHost::FramesRendered() const { return impl_->scheduler->FramesRendered(); }
+
+// MARK: Magnifier
+
+bool DeskHost::LensVisible() const { return impl_->desk->lens().Visible(); }
+void DeskHost::SetLensVisible(bool visible) { impl_->desk->lens().SetVisible(visible); }
+
+double DeskHost::LensCenterX() const {
+  return impl_->desk->lens().Center(impl_->desk->map_view().View()).x;
+}
+double DeskHost::LensCenterY() const {
+  return impl_->desk->lens().Center(impl_->desk->map_view().View()).y;
+}
+double DeskHost::LensDiameter() const {
+  return impl_->desk->lens().Diameter(impl_->desk->map_view().View());
+}
+
+bool DeskHost::LensHit(double x, double y) const {
+  const view::Lens& lens = impl_->desk->lens();
+  return lens.Visible() && lens.Hit(impl_->desk->map_view().View(), view::PointF{x, y});
+}
+
+void DeskHost::MoveLens(double x, double y) { impl_->desk->lens().MoveTo(view::PointF{x, y}); }
+bool DeskHost::StepLens(int direction) { return impl_->desk->lens().StepMagnification(direction); }
+double DeskHost::LensMagnification() const { return impl_->desk->lens().Magnification(); }
+
+int DeskHost::LensChartMode() const { return static_cast<int>(impl_->desk->lens().Chart()); }
+void DeskHost::SetLensChartMode(int mode) {
+  impl_->desk->lens().SetChart(mode == 1 ? view::LensChart::kSame : view::LensChart::kFiner);
+}
+
+std::string DeskHost::LensLabel() const { return impl_->lens_label; }
+bool DeskHost::HasLensFrame() const { return impl_->lens_shown != nullptr; }
+int DeskHost::LensFrameWidth() const { return impl_->lens_shown ? impl_->lens_shown->width : 0; }
+int DeskHost::LensFrameHeight() const { return impl_->lens_shown ? impl_->lens_shown->height : 0; }
+
+bool DeskHost::CopyLensFrame(uint8_t* out, size_t capacity) const {
+  const std::vector<uint8_t>& px = impl_->lens_composite;
+  if (!impl_->lens_shown || px.empty() || out == nullptr || capacity < px.size()) return false;
+  std::memcpy(out, px.data(), px.size());
+  return true;
+}
+
+double DeskHost::LensOuterDiameter() const {
+  return 2.0 * impl_->desk->lens().OuterRadius(impl_->desk->map_view().View());
+}
+
+double DeskHost::LensFrameSide() const {
+  return impl_->lens_shown ? impl_->lens_shown->viewport.WidthPt() : 0.0;
+}
 
 // MARK: Status bar
 

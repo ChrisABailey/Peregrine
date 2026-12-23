@@ -38,12 +38,28 @@
         "CMAKE_OSX_DEPLOYMENT_TARGET": "17.0",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
+    },
+    {
+      "name": "catalyst",
+      "displayName": "Mac Catalyst (arm64) — pippin_core",
+      "description": "Cross-build of the Pippin core for the Mac Catalyst app. CMake has no Catalyst system name, so this is the iOS system (FVW_IOS: tests, CLI tools and pyfvw off) against the macOS SDK, with the macabi triple passed as `-target` in the compiler flags. CMAKE_OSX_DEPLOYMENT_TARGET stays unset so CMake adds no -mios-version-min that would contradict the triple; the minimum (17.0) is in the triple. arm64 only.",
+      "binaryDir": "${sourceDir}/build-catalyst",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_OSX_SYSROOT": "macosx",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_C_FLAGS": "-target arm64-apple-ios17.0-macabi",
+        "CMAKE_CXX_FLAGS": "-target arm64-apple-ios17.0-macabi",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
     }
   ],
   "buildPresets": [
     { "name": "mac", "configurePreset": "mac" },
     { "name": "ios", "configurePreset": "ios" },
-    { "name": "ios-sim", "configurePreset": "ios-sim" }
+    { "name": "ios-sim", "configurePreset": "ios-sim" },
+    { "name": "catalyst", "configurePreset": "catalyst" }
   ],
   "testPresets": [
     {

@@ -14,7 +14,8 @@ import PeregrineCore
 /// with a visibility check box, its name and, where the layer has one, an
 /// opacity slider. A feature layer in the Sources view discloses its style
 /// rules, top-drawn first, each with a check box; rules move within their
-/// layer. Selecting a row makes it current; a right click shows DeskKit's
+/// layer. A layer whose overlay offers a sublayer tree (map coverage by type
+/// and scale) discloses it the same way, each row with a tri-state check box. Selecting a row makes it current; a right click shows DeskKit's
 /// source, layer or rule menu. Rows come from `DeskHost`'s layer snapshot.
 @MainActor
 final class LayersPanelController: NSViewController, NSTableViewDataSource,
@@ -37,7 +38,10 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         let row: Int32
         let index: Int
         var rules: [RuleNode] = []
+        var sublayers: [SublayerNode] = []
         init(source: SourceNode, row: Int32, index: Int) { self.source = source; self.row = row; self.index = index }
+        /// The rows disclosed under the layer: its rules, then its sublayer tree's top rows.
+        var children: [Any] { rules + sublayers }
         /// Names the layer across reloads, for its disclosure state.
         var key: String { "\(source.key)|\(index)" }
     }
@@ -47,6 +51,15 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         let layer: LayerNode
         let rule: Int32
         init(layer: LayerNode, rule: Int32) { self.layer = layer; self.rule = rule }
+    }
+
+    /// A row of a layer's sublayer tree: its index in the flattened rows `DeskHost` lists.
+    private final class SublayerNode {
+        let layer: LayerNode
+        let sub: Int32
+        let key: String
+        var children: [SublayerNode] = []
+        init(layer: LayerNode, sub: Int32, key: String) { self.layer = layer; self.sub = sub; self.key = key }
     }
 
     private let viewSwitch = NSSegmentedControl(labels: ["Sources", "Layers"], trackingMode: .selectOne,
@@ -109,6 +122,7 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
             node.layers = (0..<host.SourceLayerCount(s)).map {
                 let layer = LayerNode(source: node, row: host.SourceLayerRow(s, $0), index: Int($0))
                 layer.rules = (0..<host.RuleCount(layer.row)).map { RuleNode(layer: layer, rule: $0) }
+                layer.sublayers = sublayerTree(layer)
                 return layer
             }
             return node
@@ -116,8 +130,9 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         outline.reloadData()
         for node in sources where !collapsed.contains(node.key) {
             outline.expandItem(node)
-            for layer in node.layers where !layer.rules.isEmpty && !collapsed.contains(layer.key) {
+            for layer in node.layers where !layer.children.isEmpty && !collapsed.contains(layer.key) {
                 outline.expandItem(layer)
+                expandSublayers(layer.sublayers)
             }
         }
         var keep: Any?
@@ -142,6 +157,28 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         } else {
             outline.deselectAll(nil)
+        }
+    }
+
+    /// Builds the layer's sublayer tree from the depth-first rows `DeskHost` lists.
+    private func sublayerTree(_ layer: LayerNode) -> [SublayerNode] {
+        var top: [SublayerNode] = []
+        var path: [SublayerNode] = []  // the open ancestors, one per depth
+        for i in 0..<host.SublayerCount(layer.row) {
+            let depth = Int(host.SublayerDepth(layer.row, i))
+            path = Array(path.prefix(depth))
+            let key = (path.last?.key ?? "\(layer.key)|sub") + "|" + String(host.SublayerLabel(layer.row, i))
+            let node = SublayerNode(layer: layer, sub: i, key: key)
+            if let parent = path.last { parent.children.append(node) } else { top.append(node) }
+            path.append(node)
+        }
+        return top
+    }
+
+    private func expandSublayers(_ nodes: [SublayerNode]) {
+        for node in nodes where !node.children.isEmpty && !collapsed.contains(node.key) {
+            outline.expandItem(node)
+            expandSublayers(node.children)
         }
     }
 
@@ -344,6 +381,12 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         finish(host.SetRuleShown(Int32(sender.tag >> 16), Int32(sender.tag & 0xffff), sender.state == .on))
     }
 
+    @objc private func toggleSublayerShown(_ sender: NSButton) {
+        let row = Int32(sender.tag >> 16), sub = Int32(sender.tag & 0xffff)
+        // A mixed or hidden row shows everything under it; a fully shown one hides it.
+        finish(host.SetSublayerShown(row, sub, host.SublayerShown(row, sub) != 2))
+    }
+
     @objc private func opacityChanged(_ sender: NSSlider) {
         let row = sender.tag
         guard row >= 0 else { return }
@@ -382,6 +425,10 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
                 _ = host.SelectRule(rule.layer.row, rule.rule)
                 isSource = false
                 isRule = true
+            case let sub as SublayerNode:
+                selected = (sub.layer.source.key, sub.layer.index, -1)
+                _ = host.SelectLayer(sub.layer.row)
+                isSource = false
             default:
                 return
             }
@@ -490,6 +537,30 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         return cell
     }
 
+    /// A sublayer's tri-state check box, label and secondary detail.
+    private func sublayerCell(_ node: SublayerNode) -> NSView {
+        let row = node.layer.row, s = node.sub
+        let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleSublayerShown(_:)))
+        box.allowsMixedState = true
+        box.state = [NSControl.StateValue.off, .mixed, .on][Int(max(0, min(2, host.SublayerShown(row, s))))]
+        box.toolTip = node.children.isEmpty ? "Show or hide" : "Show or hide everything under this row"
+        box.tag = Int(row) << 16 | Int(s)
+        let name = NSTextField(labelWithString: String(host.SublayerLabel(row, s)))
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = [box, name]
+        let detail = String(host.SublayerDetail(row, s))
+        if !detail.isEmpty {
+            let label = NSTextField(labelWithString: detail)
+            label.textColor = .secondaryLabelColor
+            views.append(label)
+        }
+        let cell = NSStackView(views: views)
+        cell.orientation = .horizontal
+        cell.spacing = 6
+        return cell
+    }
+
     private func sourceCell(_ node: SourceNode) -> NSView {
         let s = node.source
         let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleSourceVisible(_:)))
@@ -571,21 +642,24 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         switch item {
         case nil: return sources.count
         case let node as SourceNode: return node.layers.count
-        case let layer as LayerNode: return layer.rules.count
+        case let layer as LayerNode: return layer.children.count
+        case let sub as SublayerNode: return sub.children.count
         default: return 0
         }
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if let node = item as? SourceNode { return node.layers[index] }
-        if let layer = item as? LayerNode { return layer.rules[index] }
+        if let layer = item as? LayerNode { return layer.children[index] }
+        if let sub = item as? SublayerNode { return sub.children[index] }
         return sources[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
         switch item {
         case let node as SourceNode: return !node.layers.isEmpty
-        case let layer as LayerNode: return !layer.rules.isEmpty
+        case let layer as LayerNode: return !layer.children.isEmpty
+        case let sub as SublayerNode: return !sub.children.isEmpty
         default: return false
         }
     }
@@ -595,6 +669,7 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         case let node as SourceNode: return sourceCell(node)
         case let layer as LayerNode: return layerCell(layer.row, withOpacity: true)
         case let rule as RuleNode: return ruleCell(rule)
+        case let sub as SublayerNode: return sublayerCell(sub)
         default: return nil
         }
     }
@@ -612,6 +687,12 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         case let rule as RuleNode:
             selected = (rule.layer.source.key, rule.layer.index, rule.rule)
             _ = host.SelectRule(rule.layer.row, rule.rule)
+        case let sub as SublayerNode:
+            // A sublayer row makes its layer current; the row itself stays selected.
+            selected = nil
+            _ = host.SelectLayer(sub.layer.row)
+            updateButtons()
+            return
         default:
             return
         }
@@ -623,6 +704,7 @@ final class LayersPanelController: NSViewController, NSTableViewDataSource,
         switch notification.userInfo?["NSObject"] {
         case let node as SourceNode: return node.key
         case let layer as LayerNode: return layer.key
+        case let sub as SublayerNode: return sub.key
         default: return nil
         }
     }

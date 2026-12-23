@@ -53,6 +53,27 @@
 				</array>
 			</dict>
 		</dict>
+		<!-- A map data pack built by Peregrine's Pack Builder: the zipped pack
+		     directory with its pack.json. `PackInstaller` validates it before
+		     installing anything. -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.peregrine.pippinpack</string>
+			<key>UTTypeDescription</key>
+			<string>Pippin Map Pack</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>pippinpack</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
@@ -66,6 +87,18 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.peregrine.fvrte</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Pippin Map Pack</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.peregrine.pippinpack</string>
 			</array>
 		</dict>
 	</array>

@@ -1,0 +1,221 @@
+group Road colour / The edge of the road
+  row quiet
+    label Quiet street
+    detail Sage-green edge. OSM highway=residential, unclassified or living_street; grey below zoom 14.
+    sentence Pippin will ride up to 1.25× as far as the shortest way to stay on this.
+    terms residential 0.8 = 0.8
+    tier Preferred rank 1 factor 0.8
+    setting classes.residential kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 1 default 1
+  row service
+    label Service road
+    detail Pale green edge, narrower than a street. OSM highway=service, other than driveways and parking aisles.
+    sentence Pippin uses this only when the alternative is more than 1.5× as far.
+    terms service 1.5 = 1.5
+    tier Acceptable rank 2 factor 1.5
+    setting classes.service kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 2 default 2
+  row moderate
+    label Moderate road
+    detail Amber edge. OSM highway=tertiary.
+    sentence Pippin never routes a bike here.
+    terms excluded
+    tier Never rank -1 factor nan
+    setting classes.tertiary kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 5 default 2
+  row busy
+    label Busy road
+    detail Orange edge. OSM highway=secondary.
+    sentence Pippin uses this only when the alternative is more than 8× as far. Crossing it without a signal adds 15 s.
+    terms secondary 8 = 8
+    tier Last resort rank 4 factor 8
+    setting classes.secondary kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 4 default 3
+  row arterial
+    label Arterial
+    detail Red edge. OSM highway=primary or trunk.
+    sentence Pippin uses this only when the alternative is more than 4× as far. Crossing it without a signal adds 45 s.
+    terms primary 4 = 4
+    tier Avoided rank 3 factor 4
+    setting classes.primary kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 3 default 3
+  row designated
+    label Bikes designated
+    detail Green edge on any road class. OSM bicycle=designated.
+    sentence 
+    terms 
+    tier  rank -1 factor nan
+    setting  kind none locked 0 reason 
+    term_settings 
+    stops  stop -1 default -1
+  row no-bicycles
+    label No bicycles
+    detail Grey edge on any road class. OSM bicycle=no.
+    sentence Pippin never routes a bike here.
+    terms excluded
+    tier Never rank -1 factor nan
+    setting classes.primary kind roadType locked 1 reason The map marks this way closed to bikes.
+    term_settings 
+    stops  stop -1 default -1
+  row interstate
+    label Interstate
+    detail Wide purple edge, drawn from state scale as a landmark. OSM highway=motorway.
+    sentence Pippin never routes a bike here.
+    terms excluded
+    tier Never rank -1 factor nan
+    setting classes.motorway kind roadType locked 1 reason Interstates are closed to bicycles.
+    term_settings 
+    stops  stop -1 default -1
+  row bridge
+    label Bridge
+    detail A dark outline outside the road's edge. OSM bridge=yes.
+    sentence Pippin will ride up to 1.25× as far as the shortest way to stay on this.
+    terms residential 0.8 = 0.8
+    tier Preferred rank 1 factor 0.8
+    setting classes.residential kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 1 default 1
+group On-road markings / A line along the road
+  row bike-lane
+    label Painted bike lane
+    detail Dashed green. OSM cycleway=lane or share_busway, on either side.
+    sentence Pippin never routes a bike here.
+    terms excluded
+    tier Never rank -1 factor nan
+    setting bike_lane_factor.lane kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 0 default 1
+    on_road Quiet street tier Most preferred rank 0 factor 0.36
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Avoided rank 3 factor 3.6
+    on_road Arterial tier Acceptable rank 2 factor 1.8
+  row shared-lane
+    label Shared-lane marking
+    detail Dotted green, from zoom 15. OSM cycleway=shared_lane (sharrows).
+    sentence Pippin will ride up to 1.11× as far to use a road with shared-lane markings instead of the same road without them.
+    terms residential 0.8 × shared lane 0.9 = 0.72
+    tier Most preferred rank 0 factor 0.72
+    setting bike_lane_factor.shared_lane kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 2 default 2
+    on_road Quiet street tier Most preferred rank 0 factor 0.72
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Last resort rank 4 factor 7.2
+    on_road Arterial tier Avoided rank 3 factor 3.6
+  row bike-track
+    label Protected track
+    detail Solid teal. OSM cycleway=track, on either side.
+    sentence Pippin never routes a bike here.
+    terms excluded
+    tier Never rank -1 factor nan
+    setting bike_lane_factor.track kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 0 default 0
+    on_road Quiet street tier Most preferred rank 0 factor 0.36
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Avoided rank 3 factor 3.6
+    on_road Arterial tier Acceptable rank 2 factor 1.8
+group Signed bike routes / A solid line down the middle
+  row route-national
+    label National route
+    detail Dark green. A way in an OSM route=bicycle relation with network=ncn or icn.
+    sentence Pippin will ride up to 1.11× as far to use a road on a national bike route instead of the same road off it.
+    terms residential 0.8 × national route 0.9 = 0.72
+    tier Most preferred rank 0 factor 0.72
+    setting bike_route_factor.national kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 2 default 2
+    on_road Quiet street tier Most preferred rank 0 factor 0.72
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Last resort rank 4 factor 7.2
+    on_road Arterial tier Avoided rank 3 factor 3.6
+  row route-regional
+    label Regional route
+    detail Green. A way in an OSM route=bicycle relation with network=rcn.
+    sentence Pippin will ride up to 1.11× as far to use a road on a regional bike route instead of the same road off it.
+    terms residential 0.8 × regional route 0.9 = 0.72
+    tier Most preferred rank 0 factor 0.72
+    setting bike_route_factor.regional kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 2 default 2
+    on_road Quiet street tier Most preferred rank 0 factor 0.72
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Last resort rank 4 factor 7.2
+    on_road Arterial tier Avoided rank 3 factor 3.6
+  row route-local
+    label Local route
+    detail Pale green. A way in any other OSM route=bicycle relation.
+    sentence Pippin will ride up to 1.11× as far to use a road on a local bike route instead of the same road off it.
+    terms residential 0.8 × local route 0.9 = 0.72
+    tier Most preferred rank 0 factor 0.72
+    setting bike_route_factor.local kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 2 default 2
+    on_road Quiet street tier Most preferred rank 0 factor 0.72
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Last resort rank 4 factor 7.2
+    on_road Arterial tier Avoided rank 3 factor 3.6
+group Trails and paths / 
+  row trail
+    label Paved trail
+    detail Teal with a pale centre. OSM highway=cycleway, or a path or track with bicycle=yes, designated or permissive.
+    sentence Pippin will ride up to 1.67× as far as the shortest way to stay on this.
+    terms cycleway 0.6 = 0.6
+    tier Most preferred rank 0 factor 0.6
+    setting classes.cycleway kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 0 default 0
+  row trail-unpaved
+    label Unpaved trail
+    detail Dashed teal. A trail with an unpaved surface: gravel, dirt, compacted and the like.
+    sentence Pippin counts a way with a rough surface as 1.6× as far as the same way paved.
+    terms cycleway 0.6 × rough surface 1.6 = 0.96
+    tier Preferred rank 1 factor 0.96
+    setting surface_factor.rough kind modifier locked 0 reason 
+    term_settings 
+    stops Much better|Better|A little better|No difference|Worse|Much worse stop 4 default 4
+    on_road Quiet street tier Acceptable rank 2 factor 1.28
+    on_road Moderate road tier Never rank -1 factor nan
+    on_road Busy road tier Last resort rank 4 factor 12.8
+    on_road Arterial tier Last resort rank 4 factor 6.4
+  row walk
+    label Walking path
+    detail Dashed brown. OSM highway=path or bridleway that does not admit bicycles.
+    sentence Pippin will ride up to 1.43× as far as the shortest way to stay on this.
+    terms path 0.7 = 0.7
+    tier Most preferred rank 0 factor 0.7
+    setting classes.path kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 0 default 0
+  row sidewalk
+    label Sidewalk
+    detail Fine dashed grey, from zoom 16.5. OSM highway=footway or pedestrian.
+    sentence Pippin uses this only when the alternative is more than 3.36× as far.
+    terms footway 1.2 × at 5 km/h 2.8 = 3.36
+    tier Avoided rank 3 factor 3.36
+    setting classes.footway kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 2 default 2
+  row track
+    label Dirt track
+    detail Dashed tan. OSM highway=track that does not admit bicycles.
+    sentence Pippin uses this only when the alternative is more than 1.5× as far.
+    terms track 1.5 = 1.5
+    tier Acceptable rank 2 factor 1.5
+    setting classes.track kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 2 default 2
+  row steps
+    label Steps
+    detail Close-dotted brown, from zoom 15. OSM highway=steps.
+    sentence Pippin uses this only when the alternative is more than 56× as far.
+    terms steps 8 × at 2 km/h 7 = 56
+    tier Last resort rank 4 factor 56
+    setting classes.steps kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 4 default 4

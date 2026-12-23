@@ -24,6 +24,9 @@
 // Keying on the key alone collapsed every generic GeoTIFF resolution into one
 // series that reported whichever frame was catalogued first.  An older
 // catalog is REBUILT on Open (NeedsRescan() then says so).
+//
+// Schema 3 adds coverage.source_path and coverage.tile_status for rows whose
+// file is derived from another (OSM tiles built from an .osm.pbf).
 
 #pragma once
 
@@ -68,6 +71,8 @@ struct CoverageRow {
   std::string path;
   GeoRect bounds;
   int64_t size_bytes = 0;
+  std::string source_path;  ///< FrameInfo::source_path
+  std::string tile_status;  ///< FrameInfo::tile_status; "missing" is not drawable
 };
 
 class Catalog {
@@ -94,6 +99,7 @@ class Catalog {
 
   // Enumerates the source via the format registry (RegisterBuiltinFormats or
   // a custom RegisterFormat must have run) and replaces its coverage rows.
+  // Series left without coverage, by this source or any other, are deleted.
   Status Scan(int64_t data_source_id, int* frames_added);
   // As above; `cancelled` is polled through the walk (`ScanInterruptScope`)
   // and the write, and a true answer stops the scan with kInterrupted and
@@ -117,7 +123,7 @@ class Catalog {
   // the target; series with scale_denom == 0 (e.g. DTED) are excluded.
   Status BestSeriesForScale(double target_scale_denom, SeriesRow* out) const;
 
-  // Removes the source and all its coverage.
+  // Removes the source and all its coverage, and the series left without any.
   Status RemoveDataSource(int64_t data_source_id);
 
   // A value of the meta table; kNotFound when the key is absent. Keys other
@@ -131,6 +137,8 @@ class Catalog {
                         const FrameInfo& f);
   Status ResolveSeries(const std::string& format, const FrameInfo& f,
                        int64_t* series_id);
+  /// Deletes every series no coverage row refers to. Run inside the caller's transaction.
+  Status PruneEmptySeries();
 
   mutable detail::SqliteDb db_;
   bool needs_rescan_ = false;

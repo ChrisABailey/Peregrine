@@ -697,6 +697,7 @@ TEST_F(PythonEditorTest, HoverShowsTheEditHintOnlyWhileEditing) {
   EXPECT_EQ(desk().CurrentStatus().feedback, "");
 }
 
+/// A Python sheet with no source is named on the menu by its overlay.
 TEST_F(PythonEditorTest, GetInfoOnTheContextMenuShowsTheRingSheet) {
   ASSERT_TRUE(fake_.Run({mode_}).ok());
   ASSERT_TRUE(fake_.Run({mode_}).ok());  // the rings stay open, not edited
@@ -711,7 +712,7 @@ TEST_F(PythonEditorTest, GetInfoOnTheContextMenuShowsTheRingSheet) {
   const fv::app::MenuNode* get = nullptr;
   bool has_edit = false;
   for (const fv::app::MenuNode& item : menu.children) {
-    if (item.label.rfind("Get Info", 0) == 0) get = &item;
+    if (item.label == "Range Rings (Python) Info\xE2\x80\xA6") get = &item;
     if (item.label == "Edit Rings\xE2\x80\xA6") has_edit = true;
   }
   ASSERT_NE(get, nullptr);

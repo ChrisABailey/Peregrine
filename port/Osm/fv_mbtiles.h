@@ -86,6 +86,8 @@ class MbtilesFile {
 
   // Any metadata key, including ones this class does not model.
   const std::string* Metadata(const std::string& key) const;
+  /// Every key the `metadata` table holds, sorted.
+  std::vector<std::string> MetadataKeys() const;
 
   // The `bounds` value as the file declares it, and whether it parsed at all.
   // See the header comment: this is NOT the coverage to query against.

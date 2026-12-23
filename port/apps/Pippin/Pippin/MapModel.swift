@@ -129,9 +129,10 @@ final class MapModel: ObservableObject {
     private(set) var guidance: PPGuidance? {
         get { live.guidance }
         set {
-            live.guidance = newValue
-            updateRideActivity(newValue, trip: trip)
-            let button = Self.detourButton(for: newValue)
+            let shown = arrival.hidesGuidance ? nil : newValue
+            live.guidance = shown
+            updateRideActivity(shown, trip: trip)
+            let button = Self.detourButton(for: shown)
             if button != detourButton { detourButton = button }
         }
     }
@@ -156,7 +157,7 @@ final class MapModel: ObservableObject {
     /// GPS mode, with no such route, or past its last point.
     private(set) var courseDeviation: PPCourseDeviation? {
         get { live.courseDeviation }
-        set { live.courseDeviation = newValue }
+        set { live.courseDeviation = arrival.hidesGuidance ? nil : newValue }
     }
 
     /// What the guidance says, out loud and in the hand (GD4). Not published:
@@ -175,6 +176,28 @@ final class MapModel: ObservableObject {
     /// leaving GPS mode.
     private var arrivedRide = false
 
+    /// Shows the arrived banner and clears the arrived route. Stays idle in a
+    /// flavor that is not search-first, whose route stays on the map.
+    private var arrival = Arrival() {
+        didSet { if arrivalBanner != arrival.banner { arrivalBanner = arrival.banner } }
+    }
+
+    /// The "Arrived" banner, or nil. Replaces the turn banner while shown.
+    @Published private(set) var arrivalBanner: ArrivalBanner?
+    private var arrivalTask: Task<Void, Never>?
+
+    /// Route changes sent to the render queue and not yet published. An
+    /// arrival reported meanwhile is for a route already on its way out.
+    private var routeChangesInFlight = 0
+
+    /// The next `route` is the arrived one being cleared: the ride it ended
+    /// stays arrived.
+    private var routeClearedByArrival = false
+
+    /// Counts arrived routes cleared from the map. An open route tool reads a
+    /// change as its route having gone.
+    @Published private(set) var arrivedRouteClears = 0
+
     /// The next `route` is a detour applied or ended on the current ride,
     /// which keeps its Live Activity: one cannot be started again until the
     /// app is in the foreground.
@@ -192,14 +215,43 @@ final class MapModel: ObservableObject {
             } else {
                 rideActivity.end()
             }
-            if arrivedRide {
+            if routeClearedByArrival {
+                routeClearedByArrival = false
+            } else if arrivedRide {
                 arrivedRide = false
                 ridingDidChange()
             }
             if route?.beachStretches.isEmpty == false { WindFeed.shared.refresh() }
             updateBeachWind()
+            // The sidecar follows `routeStart`, which is fixed (no file) with
+            // no route. Only a route going away removes it: an empty route
+            // published before the saved one loads must not.
+            if route?.exists != true {
+                startReplanPending = false
+                routeStart = .fixed
+                if oldValue?.exists == true { saveRouteStart() }
+            }
         }
     }
+
+    /// Where the route's Start comes from, whether its ride has begun, and the
+    /// End's search name. `.fixed` with no route. Kept beside `current.fvrte`.
+    @Published private(set) var routeStart: RouteStartState = .fixed {
+        didSet { if routeStart != oldValue { saveRouteStart() } }
+    }
+
+    /// The route is planned from the rider's position and its ride has not
+    /// begun, which the GPS button marks with a ring.
+    var startRingShown: Bool {
+        StartRing.isShown(searchFirst: AppFlavor.current.searchFirst,
+                          routeExists: route?.exists == true,
+                          awaitsRide: routeStart.awaitsRide, gpsMode: gpsMode)
+    }
+
+    /// GPS mode is on and the route's Start rule is still to be applied: there
+    /// is no fix, or a route change is in flight.
+    private var startReplanPending = false
+
     /// A plan is in flight; bound to the sheet's spinner.
     @Published private(set) var isPlanning = false
     @Published private(set) var feedIsRunning = false
@@ -249,6 +301,10 @@ final class MapModel: ObservableObject {
     /// The document's embedded artwork, for the editor's symbol picker. Read
     /// once with the points; nothing adds artwork at runtime.
     @Published private(set) var pointSymbols: [PPPointSymbol] = []
+
+    /// The extra fields the point document declares, in display order. Read
+    /// once with the points.
+    @Published private(set) var pointFields: [PPPointField] = []
 
     /// The point whose info sheet is up, or nil. Setting it also highlights
     /// the marker.
@@ -347,13 +403,25 @@ final class MapModel: ObservableObject {
 
     init() {
         var launchNotice: String?
-        guard let pack = Bundle.main.url(forResource: "Data", withExtension: nil) else {
+        var layerSwitches: [MapLayerSwitch] = []
+        // Runs on every exit, so a pack that failed to open shows no layers.
+        defer {
+            MapLayerState.shared.attach(layerSwitches) { [weak self] file, visible in
+                self?.setLayer(file, visible: visible)
+            }
+        }
+        guard let pack = ActivePack.url else {
             renderer = nil
             failure = "The data pack is missing from the app bundle."
             return
         }
         do {
             let map = try PPMap(dataPack: pack)
+            let choices = MapLayerState.storedChoices()
+            map.applyLayerChoices(off: choices.off, on: choices.on)
+            layerSwitches = map.layers.map {
+                MapLayerSwitch(file: $0.file, name: $0.name, visible: $0.isVisible)
+            }
             launchNotice = Self.openInstalledCharts(on: map)
             // Document locations are a Foundation question, answered here.
             // When and in what order to write is the C++ store's business.
@@ -588,6 +656,7 @@ final class MapModel: ObservableObject {
         let proxy = LocationProxy(
             onFix: { [weak self] fix in self?.receivePhoneFix(fix) },
             onAuthorization: { [weak self] auth in self?.receive(auth) },
+            onHeading: { [weak self] degrees in self?.receiveCompass(degrees) },
             onFailure: { [weak self] error in
                 // Non-fatal. `PPLocationSource` already swallows
                 // kCLErrorLocationUnknown.
@@ -598,6 +667,7 @@ final class MapModel: ObservableObject {
         source.delegate = proxy
         source.allowsBackgroundUpdates = hasBackgroundJob
         locationSource = source
+        updateCompass()
         locationAuthorization = source.authorization
         source.start()
         feedIsRunning = true
@@ -633,13 +703,71 @@ final class MapModel: ObservableObject {
         // Asked when there is a route to be guided along, not at launch;
         // `route`'s observer covers a route planned while following.
         if on && route != nil { notices.requestPermission() }
-        if !on {
+        if on {
+            beginRideFromStart()
+        } else {
             notices.clear()
             rideActivity.end()
             arrivedRide = false
+            startReplanPending = false
+            handleArrival(.gpsOff)
         }
         // Mode change without a camera move.
         setContentDirty()
+    }
+
+    /// Applies the route's start rule as guidance begins: a Start at the
+    /// rider's position not yet ridden is replaced by the fix and replanned,
+    /// or by the first fix when there is none yet. While a route change is in
+    /// flight `route` and `routeStart` are the ones being replaced, so the
+    /// rule waits for it to land. `arrived` is a fix just received, which
+    /// `currentLocation` shows only after the next frame.
+    private func beginRideFromStart(at arrived: PPGeoPoint? = nil) {
+        startReplanPending = routeChangesInFlight > 0
+        guard !startReplanPending, let route, route.exists else { return }
+        let fix = arrived ?? currentLocation
+        switch routeStart.actionOnGpsOn(hasFix: fix != nil) {
+        case .none:
+            break
+        case .waitForFix:
+            startReplanPending = true
+        case .replan:
+            if let fix { replanStart(from: fix) }
+        }
+    }
+
+    /// Moves waypoint 0 to `fix` and replans under the route's own options;
+    /// the route is then started.
+    private func replanStart(from fix: PPGeoPoint) {
+        startReplanPending = false
+        guard let route, route.exists, let first = route.waypoints.first else { return }
+        var waypoints = route.waypoints
+        waypoints[0] = PPWaypoint(label: first.label, coordinate: fix)
+        setRoute(waypoints: waypoints, profile: route.profile, beachUse: route.beachUse,
+                 avoidHills: route.avoidHills, start: routeStart.afterReplan)
+    }
+
+    /// The start state saved beside the route document; fixed when the
+    /// flavor does not plan from the rider's position or nothing is saved.
+    private static func savedRouteStart() -> RouteStartState {
+        guard AppFlavor.current.searchFirst, let document = routeDocumentURL() else {
+            return .fixed
+        }
+        return RouteStartState.read(from: RouteStartState.sidecarURL(for: document))
+    }
+
+    /// Writes the start state beside the route document, or removes it when
+    /// there is no route or the start is fixed and started with no End name,
+    /// which is what a missing sidecar means.
+    private func saveRouteStart() {
+        guard AppFlavor.current.searchFirst,
+              let document = Self.routeDocumentURL() else { return }
+        let sidecar = RouteStartState.sidecarURL(for: document)
+        if route?.exists == true && routeStart != .fixed {
+            try? routeStart.write(to: sidecar)
+        } else {
+            try? FileManager.default.removeItem(at: sidecar)
+        }
     }
 
     /// Tilts the camera while following course-up and flattens it otherwise.
@@ -661,11 +789,16 @@ final class MapModel: ObservableObject {
     /// Whether anything needs fixes with the app in the background: a
     /// recording, or following a route that has not been arrived.
     private var hasBackgroundJob: Bool {
-        isRecording || (gpsMode && !arrivedRide)
+        isRecording || (gpsMode && !arrivedRideIsOver)
     }
+
+    /// The route was arrived and its clear, if any, has been written. Until
+    /// then the receiver keeps the app from being suspended.
+    private var arrivedRideIsOver: Bool { arrivedRide && !arrival.isClearing }
 
     /// Following or recording started or stopped, or the route was arrived.
     private func ridingDidChange() {
+        updateCompass()
         updateIdleTimer()
         locationSource?.allowsBackgroundUpdates = hasBackgroundJob
         reconsiderLocationAccuracy()
@@ -787,6 +920,34 @@ final class MapModel: ObservableObject {
         }
     }
 
+    /// Runs the compass while following with the map on screen; it aims the
+    /// course-up map until the first GPS course at riding speed.
+    private func updateCompass() {
+        guard let source = locationSource else { return }
+        let on = gpsMode && scenePolicy.draws
+        if on { source.interfaceOrientation = Self.interfaceOrientation() }
+        source.headingUpdatesEnabled = on
+    }
+
+    private func receiveCompass(_ degrees: Double) {
+        guard let renderer, gpsMode else { return }
+        // iPad rotates; the reading after a rotation is turned to the new top.
+        locationSource?.interfaceOrientation = Self.interfaceOrientation()
+        renderQueue.async { renderer.push(compassHeading: degrees) }
+        setShipDirty()
+    }
+
+    private static func interfaceOrientation() -> PPInterfaceOrientation {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.first
+        switch scene?.effectiveGeometry.interfaceOrientation {
+        case .portraitUpsideDown: return .portraitUpsideDown
+        case .landscapeLeft: return .landscapeLeft
+        case .landscapeRight: return .landscapeRight
+        default: return .portrait
+        }
+    }
+
     private func receive(_ fix: PPFix) {
         guard let renderer else { return }
         // Every fix is forwarded: the heading resolver, trip computer and
@@ -808,6 +969,7 @@ final class MapModel: ObservableObject {
             }
         }
         fixCount += 1
+        if startReplanPending, gpsMode, fix.hasPosition { beginRideFromStart(at: fix.coordinate) }
         if renderIsWorthIt(for: fix) { setShipDirty() }
         reconsiderLocationAccuracy(for: fix)
     }
@@ -850,7 +1012,7 @@ final class MapModel: ObservableObject {
             following: gpsMode,
             recording: isRecording,
             inBackground: !scenePolicy.draws,
-            arrived: arrivedRide)
+            arrived: arrivedRideIsOver)
         switch wanted {
         case .navigation: source.accuracyMode = .navigation
         case .coarse: source.accuracyMode = .coarse
@@ -944,12 +1106,23 @@ final class MapModel: ObservableObject {
                               then: (@MainActor (MapModel) -> Void)? = nil) {
         guard renderer != nil else { return }
         if planning { isPlanning = true }
+        routeChangeRequested()
         onRenderQueue(body) { model, route in
+            model.routeChangesInFlight -= 1
             if planning { model.isPlanning = false }
             model.route = route
             model.setContentDirty()
             then?(model)
+            if model.startReplanPending && model.gpsMode { model.beginRideFromStart() }
         }
+    }
+
+    /// Called as a route change is sent to the render queue. A clear owed to
+    /// an arrival is dropped here rather than when the change is published,
+    /// or it could be queued behind the new route and delete it.
+    private func routeChangeRequested() {
+        routeChangesInFlight += 1
+        handleArrival(.anotherRoute)
     }
 
     // MARK: - Route
@@ -993,6 +1166,7 @@ final class MapModel: ObservableObject {
                 // An empty route is a first launch, not an error.
                 guard route.exists else { return }
                 model.route = route
+                model.routeStart = Self.savedRouteStart()
                 model.setContentDirty()
             case .failure(let error):
                 model.status = error.localizedDescription
@@ -1028,11 +1202,15 @@ final class MapModel: ObservableObject {
     func importRoute(from url: URL, done: @escaping @MainActor (Bool) -> Void) {
         guard renderer != nil else { done(false); return }
         isPlanning = true
+        routeChangeRequested()
         onRenderQueue({ $0.importRoute(from: url) }) { model, result in
+            model.routeChangesInFlight -= 1
             model.isPlanning = false
             switch result {
             case .success(let route):
                 model.route = route
+                // A received route starts where its sender put it.
+                model.routeStart = .fixed
                 model.setContentDirty()
                 done(true)
             case .failure(let error):
@@ -1043,11 +1221,13 @@ final class MapModel: ObservableObject {
     }
 
     /// Replaces the waypoints, replans, and writes the document. `isPlanning`
-    /// covers the round trip.
-    func setRoute(waypoints: [PPWaypoint], profile: String) {
+    /// covers the round trip. A non-nil `start` becomes the route's start
+    /// state once the route is published; nil keeps the current one.
+    func setRoute(waypoints: [PPWaypoint], profile: String,
+                  start: RouteStartState? = nil) {
         publishRoute(planning: true,
                      { $0.setRoute(waypoints: waypoints, profile: profile) },
-                     then: { $0.offerWaypointHint() })
+                     then: { $0.routePlanned(start: start) })
     }
 
     /// As above, also setting the route's beach use.
@@ -1060,11 +1240,23 @@ final class MapModel: ObservableObject {
 
     /// As above, also setting whether the route avoids hills.
     func setRoute(waypoints: [PPWaypoint], profile: String, beachUse: PPBeachUse,
-                  avoidHills: Bool) {
+                  avoidHills: Bool, start: RouteStartState? = nil) {
         publishRoute(planning: true,
                      { $0.setRoute(waypoints: waypoints, profile: profile,
                                    beachUse: beachUse, avoidHills: avoidHills) },
-                     then: { $0.offerWaypointHint() })
+                     then: { $0.routePlanned(start: start) })
+    }
+
+    /// A planned route is on the map: records its start state and offers the
+    /// drag hint. A Start awaiting the ride that lands while GPS mode is
+    /// already on (Go Now racing its own plan, or an edit mid-ride) begins
+    /// the ride at once rather than waiting for the next GPS toggle.
+    private func routePlanned(start: RouteStartState?) {
+        if let start, route?.exists == true {
+            routeStart = start
+            if gpsMode && start.awaitsRide { beginRideFromStart() }
+        }
+        offerWaypointHint()
     }
 
     /// Offers the drag hint on a route the rider just planned. Not on the one
@@ -1113,8 +1305,12 @@ final class MapModel: ObservableObject {
             return label
         }) { model, grabbed in
             model.draggingWaypoint = grabbed
-            // Highlight halo; overlay-only pass.
-            if grabbed != nil { model.setContentDirty() }
+            if grabbed != nil {
+                // The route under the finger is being edited.
+                model.handleArrival(.anotherRoute)
+                // Highlight halo; overlay-only pass.
+                model.setContentDirty()
+            }
             handle(grabbed != nil)
         }
     }
@@ -1144,6 +1340,13 @@ final class MapModel: ObservableObject {
     func dropRouteWaypoint(at screenPoint: CGPoint) {
         guard draggingWaypoint != nil else { return }
         hints.waypointWasDragged()
+        // A dragged Start is a place now, not the rider's position; a dragged
+        // End is named by the road under it, not by the search that set it.
+        if draggingWaypoint == route?.waypoints.first?.label {
+            routeStart = routeStart.withFixedStart
+        } else if draggingWaypoint == route?.waypoints.last?.label {
+            routeStart = routeStart.withoutDestination
+        }
         draggingWaypoint = nil
         pendingDragPoint = nil
         guard let vp = viewport else { return }
@@ -1254,11 +1457,13 @@ final class MapModel: ObservableObject {
             (result: renderer.loadPoints(),
              snapshot: renderer.points(),
              palette: renderer.pointSymbols(),
+             fields: renderer.pointFields(),
              visible: renderer.pointsVisible(),
              seeded: renderer.pointsWereSeeded())
         }) { model, loaded in
             model.points = loaded.snapshot
             model.pointSymbols = loaded.palette
+            model.pointFields = loaded.fields
             model.pointsVisible = loaded.visible
             if case .failure(let error) = loaded.result {
                 model.post(error.localizedDescription)
@@ -1711,8 +1916,7 @@ final class MapModel: ObservableObject {
     /// `Library/Application Support/Charts`, created if absent and excluded
     /// from backup, since the charts can be downloaded again.
     nonisolated static func chartStoreURL() -> URL? {
-        guard var url = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        guard var url = DocumentFolder.support?
             .appendingPathComponent("Charts", isDirectory: true) else { return nil }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -1979,6 +2183,28 @@ final class MapModel: ObservableObject {
         }
     }
 
+    // MARK: - Feature layers
+
+    /// Shows or hides a layer on the render queue and redraws.
+    private func setLayer(_ file: String, visible: Bool) {
+        onRenderQueue({ $0.setLayer(file: file, visible: visible) }) { model, _ in
+            model.setContentDirty()
+        }
+    }
+
+    /// The topmost feature of a visible layer under a tap, reported on the
+    /// main actor. Nil at once when no layer is on, so data without layers
+    /// takes no extra hop.
+    func layerFeature(under tap: CGPoint, then handle: @escaping (PPLayerFeature?) -> Void) {
+        guard renderer != nil, MapLayerState.shared.layers.contains(where: \.visible),
+              let vp = viewport else { return handle(nil) }
+        let flat = vp.flatPoint(forScreen: tap)
+        guard flat.x.isFinite, flat.y.isFinite else { return handle(nil) }
+        onRenderQueue({ $0.layerFeature(near: flat, in: vp) }) { _, feature in
+            handle(feature)
+        }
+    }
+
     /// The ENC features drawn under a tap, topmost first, reported on the
     /// main actor; empty when the pack draws no charts or nothing is there.
     func chartFeatures(under tap: CGPoint,
@@ -2200,7 +2426,8 @@ final class MapModel: ObservableObject {
     /// index. Only stops off the shipped default are kept. Saved in
     /// UserDefaults under `routeAdjustmentsKey`.
     @Published private(set) var routeAdjustments = MapModel.savedRouteAdjustments()
-    nonisolated static let routeAdjustmentsKey = "routeAdjustments"
+    /// Per pack: the sliders name the pack's own route rules.
+    nonisolated static var routeAdjustmentsKey: String { ActivePack.key("routeAdjustments") }
 
     /// The adjustments saved by an earlier launch, or none.
     nonisolated static func savedRouteAdjustments() -> [String: [String: Int]] {
@@ -2234,7 +2461,9 @@ final class MapModel: ObservableObject {
         let profile = route.profile.isEmpty ? routeDefaultProfile : route.profile
         guard before[profile] != routeAdjustments[profile] else { return }
         isPlanning = true
+        routeChangeRequested()
         onRenderQueue({ $0.replanForAdjustments() }) { model, replan in
+            model.routeChangesInFlight -= 1
             model.isPlanning = false
             model.route = replan.route
             model.setContentDirty()
@@ -2252,7 +2481,9 @@ final class MapModel: ObservableObject {
     /// route document is not edited.
     func applyDetour() {
         guard renderer != nil else { return }
+        routeChangeRequested()
         onRenderQueue({ $0.applyDetour() }) { model, route in
+            model.routeChangesInFlight -= 1
             guard let route else { return }
             model.routeContinuesRide = true
             model.route = route
@@ -2265,7 +2496,9 @@ final class MapModel: ObservableObject {
     /// Back to the planned line and its guidance.
     func cancelDetour() {
         guard renderer != nil else { return }
+        routeChangeRequested()
         onRenderQueue({ $0.cancelDetour() }) { model, route in
+            model.routeChangesInFlight -= 1
             guard let route else { return }
             model.routeContinuesRide = true
             model.route = route
@@ -2430,8 +2663,8 @@ final class MapModel: ObservableObject {
     }
 
     /// What the search box opens on: the last successful term, or the pack's
-    /// `search.initial_text` until there has been one. A user default rather
-    /// than a pack key because it is a fact about this install.
+    /// `search.initial_text` until there has been one. A per-pack user default
+    /// rather than a pack key because it is a fact about this install.
     var lastSearchText: String {
         get {
             let stored = UserDefaults.standard.string(forKey: Self.lastSearchKey)
@@ -2443,7 +2676,7 @@ final class MapModel: ObservableObject {
         }
     }
 
-    private static let lastSearchKey = "PPLastSearchText"
+    private static var lastSearchKey: String { ActivePack.key("PPLastSearchText") }
 
     /// Frames a search result: centred, zoomed to its extent, and biased up
     /// the screen so the sheet does not cover it. Ignored in GPS mode, where
@@ -2486,6 +2719,7 @@ final class MapModel: ObservableObject {
     /// way; only frames stop.
     func setScenePhase(_ phase: SceneVisibility) {
         let transition = scenePolicy.enter(phase)
+        defer { updateCompass() }
         #if DEBUG
         defer {
             if transition != .none {
@@ -2505,6 +2739,7 @@ final class MapModel: ObservableObject {
             aisFeed.stop()
             aisReceiver.stop()
             if coast != nil { stopCoast() }
+            handleArrival(.sceneBackground)
             // Arrived in the foreground and kept riding: leaving the screen
             // ends the recording, as an arrival in the background does.
             if arrivedRide && isRecording { stopRecording() }
@@ -2517,6 +2752,7 @@ final class MapModel: ObservableObject {
             resumeFrameOwed = true
             setContentDirty()
         }
+        if phase == .active { handleArrival(.sceneActive) }
     }
 
     /// Hands guidance events to whichever of the two can be heard: the
@@ -2537,19 +2773,68 @@ final class MapModel: ObservableObject {
     }
 
     /// The end of the planned route. The Live Activity shows its final card;
-    /// in the background the recording is saved and the receiver stops.
+    /// in the background the recording is saved and the receiver stops. The
+    /// search-first flavor also shows the banner and clears the route.
     private func routeArrived() {
         guard !arrivedRide else { return }
         arrivedRide = true
         rideActivity.arrive()
+        if AppFlavor.current.searchFirst, gpsMode, route?.exists == true,
+           routeChangesInFlight == 0, draggingWaypoint == nil {
+            handleArrival(.arrived(destination: routeStart.destination,
+                                   foreground: scenePolicy.draws))
+            // Takes down what the arriving frame may have set.
+            guidance = nil
+            courseDeviation = nil
+        }
         if !scenePolicy.draws && isRecording { stopRecording() }
         ridingDidChange()
+    }
+
+    /// Feeds the arrival rules and does what they ask.
+    private func handleArrival(_ event: Arrival.Event) {
+        let shownBefore = arrival.banner
+        for action in arrival.handle(event) {
+            switch action {
+            case .startTimer:
+                arrivalTask?.cancel()
+                arrivalTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(ArrivalBanner.seconds))
+                    guard !Task.isCancelled else { return }
+                    self?.handleArrival(.timerFired)
+                }
+            case .cancelTimer:
+                arrivalTask?.cancel()
+                arrivalTask = nil
+            case .clearRoute:
+                clearArrivedRoute()
+            }
+        }
+        if let banner = arrival.banner, banner != shownBefore {
+            UIAccessibility.post(notification: .announcement, argument: banner.spokenText)
+        }
+    }
+
+    /// Clears the arrived route and leaves the ride arrived. Off screen a
+    /// recording is ended first; the receiver is released only once the clear
+    /// has landed, since the app may be suspended as soon as it stops.
+    private func clearArrivedRoute() {
+        if !scenePolicy.draws && arrivedRide && isRecording { stopRecording() }
+        onRenderQueue({ $0.clearRoute() }) { model, route in
+            model.routeClearedByArrival = true
+            model.route = route
+            model.arrivedRouteClears += 1
+            model.setContentDirty()
+            model.handleArrival(.routeCleared)
+            model.ridingDidChange()
+        }
     }
 
     /// Hands the guidance snapshot to the Live Activity. Nil guidance is not
     /// an end: it is also what the snapshot says on the frame that arrives.
     private func updateRideActivity(_ guidance: PPGuidance?, trip: PPTrip?) {
-        guard gpsMode, route != nil, !arrivedRide, let guidance else { return }
+        guard gpsMode, route != nil, !arrivedRide, !arrival.hidesGuidance,
+              let guidance else { return }
         guard guidance.onRoute else {
             let offer = Self.detourButton(for: guidance).flatMap { $0.ends ? nil : $0 }
             rideActivity.show(RideActivityPolicy.offRoute(detour: offer?.label ?? "",
@@ -2572,7 +2857,8 @@ final class MapModel: ObservableObject {
     /// Puts the detour on offer on the off-route notification. Background
     /// only, like the guidance notifications.
     private func noticeDetour(_ guidance: PPGuidance?) {
-        guard gpsMode, route != nil, !arrivedRide, let guidance else { return }
+        guard gpsMode, route != nil, !arrivedRide, !arrival.hidesGuidance,
+              let guidance else { return }
         var offer: DetourNoticeOffer?
         if !guidance.onRoute, guidance.detourKind != .none,
            let button = Self.detourButton(for: guidance) {
@@ -3047,16 +3333,16 @@ final class MapModel: ObservableObject {
     }
     var hasLabelFont: Bool { renderer?.hasLabelFont ?? false }
 
-    /// `Documents/current.fvrte`. Nil only if Foundation cannot name the
-    /// directory, in which case the route is simply not persisted.
+    /// `current.fvrte` in the active pack's data directory (`ActivePack`).
+    /// Nil only if Foundation cannot name it; the route is then not persisted.
     static func routeDocumentURL() -> URL? {
-        DocumentFolder.documents?.appendingPathComponent("current.fvrte")
+        ActivePack.documents?.appendingPathComponent("current.fvrte")
     }
 
-    /// `Documents/points.fvpoints`. The bundle copy is read-only; the point
-    /// store seeds this file from it on first launch.
+    /// `points.fvpoints` in the active pack's data directory. The pack's copy
+    /// is read-only; the point store seeds this file from it on first launch.
     private static func pointsDocumentURL() -> URL? {
-        DocumentFolder.documents?.appendingPathComponent("points.fvpoints")
+        ActivePack.documents?.appendingPathComponent("points.fvpoints")
     }
 
     #if DEBUG
@@ -3225,6 +3511,16 @@ private final class Renderer: @unchecked Sendable {
         map.chartFeatures(near: tap, in: viewport, tolerance: map.chartFeatureHitTolerance)
     }
 
+    /// Render queue only. See `PPMap.setLayer(file:visible:)`.
+    func setLayer(file: String, visible: Bool) {
+        map.setLayer(file: file, visible: visible)
+    }
+
+    /// Render queue only. See `PPMap.layerFeature(near:in:tolerance:)`.
+    func layerFeature(near tap: CGPoint, in viewport: PPViewport) -> PPLayerFeature? {
+        map.layerFeature(near: tap, in: viewport, tolerance: map.chartFeatureHitTolerance)
+    }
+
     /// Render queue only. See `PPMap.aisVisible`.
     func setAisVisible(_ on: Bool) {
         map.aisVisible = on
@@ -3300,6 +3596,11 @@ private final class Renderer: @unchecked Sendable {
     /// Render queue only.
     func push(_ fix: PPFix) {
         map.push(fix)
+    }
+
+    /// Render queue only. See `PPMap.pushCompassHeading:`.
+    func push(compassHeading degrees: Double) {
+        map.push(compassHeading: degrees)
     }
 
     /// Render queue only. See `PPMap.resumeFromBackground`.
@@ -3445,6 +3746,7 @@ private final class Renderer: @unchecked Sendable {
 
     func points() -> [PPMapPoint] { map.points }
     func pointSymbols() -> [PPPointSymbol] { map.pointSymbols }
+    func pointFields() -> [PPPointField] { map.pointFields }
     func pointsVisible() -> Bool { map.arePointsVisible }
     // `arePointsVisible` imports under that name for reads and writes.
     func setPointsVisible(_ on: Bool) { map.arePointsVisible = on }
@@ -3563,14 +3865,21 @@ struct MapHints {
 private final class LocationProxy: NSObject, PPLocationSourceDelegate {
     private let onFix: @MainActor (PPFix) -> Void
     private let onAuthorization: @MainActor (PPLocationAuthorization) -> Void
+    private let onHeading: @MainActor (Double) -> Void
     private let onFailure: @MainActor (Error) -> Void
 
     init(onFix: @escaping @MainActor (PPFix) -> Void,
          onAuthorization: @escaping @MainActor (PPLocationAuthorization) -> Void,
+         onHeading: @escaping @MainActor (Double) -> Void,
          onFailure: @escaping @MainActor (Error) -> Void) {
         self.onFix = onFix
         self.onAuthorization = onAuthorization
+        self.onHeading = onHeading
         self.onFailure = onFailure
+    }
+
+    func locationSource(_ source: PPLocationSource, didProduceHeading trueDegrees: Double) {
+        MainActor.assumeIsolated { onHeading(trueDegrees) }
     }
 
     func locationSource(_ source: PPLocationSource, didProduce fix: PPFix) {

@@ -49,6 +49,7 @@ import os
 ///           org.peregrine.Pippin
 enum PippinLog {
     static let share = Logger(subsystem: "org.peregrine.Pippin", category: "share")
+    static let packs = Logger(subsystem: "org.peregrine.Pippin", category: "packs")
 }
 
 // MARK: - The parsed place

@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include <nlohmann/json.hpp>
+#include <tuple>
 
 #include "fvkit/app/source_spec.h"
 #include "fvkit/canvas/cpu_canvas.h"
@@ -266,6 +267,13 @@ bool PackageIsOpen(const std::string& path) {
 }
 
 const char FeatureOverlay::kReadOnlySourceHint[] = "Web layer: export to a GeoPackage to edit";
+const char FeatureOverlay::kReadOnlyLayerHint[] = "Read-only layer";
+
+void FeatureOverlay::SetReadOnly(bool read_only) {
+  if (read_only && !read_only_layer_) edit_->ReleaseEditFocus();
+  read_only_layer_ = read_only;
+  set_read_only(read_only || from_source_);
+}
 
 struct FeatureOverlay::RedrawRelay {
   std::mutex mu;
@@ -481,6 +489,15 @@ void FeatureOverlay::SnapToPoint(const MapProjection& proj, PixelPoint p, double
 }
 
 Status FeatureOverlay::OnDraw(const MapProjection& proj, ICanvas& canvas) {
+  if (!proj.Inset()) return DrawView(proj, canvas);
+  // An inset (the magnifier) leaves the main view's hit-test state as it was.
+  auto keep = std::make_tuple(last_proj_, have_proj_, features_drawn_);
+  const Status s = DrawView(proj, canvas);
+  std::tie(last_proj_, have_proj_, features_drawn_) = std::move(keep);
+  return s;
+}
+
+Status FeatureOverlay::DrawView(const MapProjection& proj, ICanvas& canvas) {
   features_drawn_ = 0;
   last_proj_ = proj;
   have_proj_ = proj.Ready();
@@ -1167,7 +1184,8 @@ app::Properties* FeatureOverlay::ConfigurationProperties() {
 }
 
 std::string FeatureOverlay::EditHintAt(PixelPoint p) {
-  return from_source_ ? kReadOnlySourceHint : edit_->HintAt(p);
+  if (from_source_) return kReadOnlySourceHint;
+  return read_only_layer_ ? kReadOnlyLayerHint : edit_->HintAt(p);
 }
 
 void FeatureOverlay::SetHost(app::OverlayHost* host) {

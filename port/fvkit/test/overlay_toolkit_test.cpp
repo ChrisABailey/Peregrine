@@ -434,6 +434,66 @@ TEST(Properties, PathIsAStringWithAChooserKind) {
   EXPECT_TRUE(spec.path_filters.empty());
 }
 
+/// A width and a Refresh button, which counts how often it is run.
+class WithAction : public fv::app::Properties {
+ public:
+  int runs = 0;
+  const std::vector<fv::app::PropertySpec>& Describe() const override {
+    static const std::vector<fv::app::PropertySpec> specs = [] {
+      fv::app::PropertySpec w;
+      w.key = "width";
+      w.type = fv::app::PropertyType::kInt;
+      w.default_value = fv::app::PropertyValue::Int(2);
+      fv::app::PropertySpec a;
+      a.key = "refresh";
+      a.label = "Refresh";
+      a.type = fv::app::PropertyType::kAction;
+      a.default_value = fv::app::PropertyValue::Action();
+      return std::vector<fv::app::PropertySpec>{w, a};
+    }();
+    return specs;
+  }
+  fv::Status GetProperty(const std::string& key, fv::app::PropertyValue* out) const override {
+    if (key == "width") *out = fv::app::PropertyValue::Int(width_);
+    else if (key == "refresh") *out = fv::app::PropertyValue::Action();
+    else return fv::Status::Error(fv::kNotFound, key);
+    return fv::Status::Ok();
+  }
+  fv::Status SetProperty(const std::string& key, const fv::app::PropertyValue& v) override {
+    if (key == "width") width_ = v.i;
+    else if (key == "refresh") ++runs;
+    else return fv::Status::Error(fv::kNotFound, key);
+    return fv::Status::Ok();
+  }
+
+ private:
+  long long width_ = 2;
+};
+
+TEST(Properties, AnActionHasNoValueAndIsNeverPersisted) {
+  // The enum's values are ABI: kAction follows kPath.
+  EXPECT_EQ(static_cast<int>(fv::app::PropertyType::kAction),
+            static_cast<int>(fv::app::PropertyType::kPath) + 1);
+  fv::app::PropertyValue a = fv::app::PropertyValue::Action();
+  EXPECT_EQ(a.type, fv::app::PropertyType::kAction);
+  EXPECT_EQ(a.ToString(), "");
+  EXPECT_TRUE(a.FromString("anything"));
+  EXPECT_TRUE(fv::app::SameValue(a, fv::app::PropertyValue::Action()));
+
+  WithAction w;
+  ASSERT_TRUE(w.SetProperty("refresh", a).ok());
+  EXPECT_EQ(w.runs, 1);
+  fv::Settings s;
+  s.Set("w.refresh", "true");
+  ASSERT_TRUE(w.LoadFrom(s, "w.").ok());
+  ASSERT_TRUE(w.ResetToDefaults().ok());
+  EXPECT_EQ(w.runs, 1);  // neither loading nor a reset runs it
+  fv::Settings out;
+  ASSERT_TRUE(w.SaveTo(&out, "w.", false).ok());
+  EXPECT_TRUE(out.Has("w.width"));
+  EXPECT_FALSE(out.Has("w.refresh"));
+}
+
 TEST(Properties, TypedGettersRefuseTheWrongType) {
   Widget w;
   EXPECT_EQ(w.GetInt("colour", -1), -1);

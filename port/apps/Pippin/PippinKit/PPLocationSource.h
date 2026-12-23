@@ -61,6 +61,15 @@ typedef NS_ENUM(NSInteger, PPLocationAccuracyMode) {
 
 @class PPLocationSource;
 
+/// The interface orientation, for turning the compass into a screen-relative
+/// heading. Same sense as `UIInterfaceOrientation`.
+typedef NS_ENUM(NSInteger, PPInterfaceOrientation) {
+  PPInterfaceOrientationPortrait = 0,
+  PPInterfaceOrientationPortraitUpsideDown = 1,
+  PPInterfaceOrientationLandscapeLeft = 2,
+  PPInterfaceOrientationLandscapeRight = 3,
+};
+
 /// Everything arrives on the main thread. `CLLocationManager` delivers to the
 /// run loop of the thread it was created on, this object is created on the
 /// main thread, and the source does not hop, so a SwiftUI model can take
@@ -86,6 +95,12 @@ typedef NS_ENUM(NSInteger, PPLocationAccuracyMode) {
 - (void)locationSource:(PPLocationSource *)source
       didFailWithError:(NSError *)error
     NS_SWIFT_NAME(locationSource(_:didFailWithError:));
+
+/// The compass, in true degrees clockwise, for the top of the screen in the
+/// current `interfaceOrientation`. Only while `headingUpdatesEnabled`.
+- (void)locationSource:(PPLocationSource *)source
+     didProduceHeading:(double)trueDegrees
+    NS_SWIFT_NAME(locationSource(_:didProduceHeading:));
 @end
 
 @interface PPLocationSource : NSObject
@@ -130,6 +145,14 @@ typedef NS_ENUM(NSInteger, PPLocationAccuracyMode) {
 /// `allowsBackgroundLocationUpdates` and `showsBackgroundLocationIndicator`;
 /// requires `location` in `UIBackgroundModes`.
 @property(nonatomic) BOOL allowsBackgroundUpdates;
+
+/// Whether the compass runs. It runs only while location updates do; NO at
+/// birth. Readings without a true-north reference are not delivered.
+@property(nonatomic) BOOL headingUpdatesEnabled;
+
+/// The screen's orientation, which the compass reading is turned to.
+/// Portrait at birth.
+@property(nonatomic) PPInterfaceOrientation interfaceOrientation;
 
 /// Asks for permission if it has not been asked for, and starts updates as
 /// soon as there is permission to start them. Calling it twice is harmless.

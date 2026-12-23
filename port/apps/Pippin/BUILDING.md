@@ -47,6 +47,12 @@ and 2 are yours to run, and running them is cheap when nothing changed.
   rather than creating a second one, so `PP_DEVELOPMENT_TEAM` does not change. Xcode → Settings
   → Accounts → Manage Certificates issues the `Apple Distribution` certificate, and the next
   archive replaces the week-long profiles with year-long ones.
+* **Once per clone: the version hook.** `git config core.hooksPath port/tools/git-hooks`. Every
+  commit then increments the third number of `MARKETING_VERSION` for Pippin, Osprey and Peregrine
+  (`port/tools/bump_build.py`), so the version in About tells which build is installed. A release
+  bumps the first or second number by hand; the hook continues from there. `FV_NO_BUMP=1 git
+  commit …` skips it once. Two branches that each commit will conflict on that line when merged;
+  take the higher number.
 * **For a device:** plug the phone in, unlock it, answer **Trust This Computer**, and turn on
   **Settings → Privacy & Security → Developer Mode** (the phone restarts). iOS 16+ will not
   launch a sideloaded build without it and says nothing useful when it refuses.
@@ -214,7 +220,7 @@ The cut, from the Geofabrik US South extract (swap in a fresher `georgia-latest.
 streets):
 
 ```sh
-osmium extract -b -84.61,33.67,-84.25,33.97 testdata/OSM/us-south-260728.osm.pbf -o testdata/OSM/atlanta.osm.pbf --overwrite
+osmium extract --set-bounds -b -84.61,33.67,-84.25,33.97 testdata/OSM/us-south-260728.osm.pbf -o testdata/OSM/atlanta.osm.pbf --overwrite
 ```
 
 The road graph, honouring access and with no `--beach`, with bare-earth elevation from the USGS
@@ -229,11 +235,12 @@ build/port/Routing/fvgraph build -o testdata/OSM/atlanta.fvroad --dem testdata/l
 A route to check it, the box centre to Piedmont Park:
 
 ```sh
-build/port/Routing/fvgraph route testdata/OSM/atlanta.fvroad 33.82 -84.43 33.7851 -84.3738 --rules port/Routing/rules/route-weights.json --profile bicycle
+build/port/Routing/fvgraph route testdata/OSM/atlanta.fvroad 33.82 -84.43 33.7851 -84.3738 --rules port/Routing/rules/bike-weights-city.json --profile bicycle
 ```
 
-The tiles: tilemaker with the peregrine profile, which writes the tags the Kiawah Trails style
-and the Atlanta Streets tiers read (a `mbtiles_cut.py` cut of `us-south.mbtiles` lacks them). The
+The tiles: tilemaker with the peregrine profile, which writes the tags the
+`osm-beach-style.json` and `osm-bike-style.json` styles read (a `mbtiles_cut.py` cut of
+`us-south.mbtiles` lacks them). The
 profile and its config are tracked in `port/Osm/` (`process-peregrine.lua`,
 `config-peregrine.json`); pass them by path. The config names the coastline and landcover shapefiles
 by relative path, so run from the tilemaker checkout, which holds that data:
@@ -356,6 +363,91 @@ its stdout, which is the device equivalent of the Xcode console.
 A build signed with a free Apple ID is refused on first launch until the profile is approved:
 **Settings → General → VPN & Device Management → Developer App → Trust**. A paid team profile
 skips this, so it does not apply to this tree.
+
+### Mac (Catalyst)
+
+The Pippin target also builds for Mac Catalyst (Apple silicon only), for viewing and testing
+packs on the desktop. Its core is its own CMake build:
+
+```sh
+cmake --preset catalyst && cmake --build build-catalyst -j --target pippin_core
+```
+
+```sh
+xcodebuild -project port/apps/Pippin/Pippin.xcodeproj -scheme Pippin -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath build-xcode-catalyst build
+open build-xcode-catalyst/Build/Products/Debug-maccatalyst/Pippin.app
+```
+
+The window has the packs in a sidebar and the map beside it. A pack opens from File ▸ Open
+Pack… (⌘O), by dropping a `.pippinpack` on the window, or by double-clicking it in Finder.
+The map tools' cards draw their own title and buttons on the Mac (`toolBar` in
+`MapScreen.swift`), since Catalyst moves a navigation bar to the top of the map pane; anything
+floating over the map starts below the window's 52-point title bar, which takes its clicks.
+The Mac build is for developers testing packs and ships as a GitHub download, not through
+the Mac App Store, so it is not sandboxed: it opens files anywhere the user can. Its only
+entitlement is location (`Pippin/PippinMac.entitlements`), and the hardened runtime is on for
+the Mac (Xcode leaves it off when signing to run locally). Each folder the app uses gets its own
+`Pippin` subfolder (`DocumentFolder` in `Sharing.swift`):
+
+| What | Where |
+|---|---|
+| Route, points, rides and reports (iOS `Documents/`) | `~/Documents/Pippin/` |
+| Installed packs and charts | `~/Library/Application Support/Pippin/` |
+| Wind and chart catalog caches | `~/Library/Caches/Pippin/` |
+
+`-PPPack <id>` works as on the simulator:
+
+```sh
+build-xcode-catalyst/Build/Products/Debug-maccatalyst/Pippin.app/Contents/MacOS/Pippin -PPPack org.peregrine.pack.atlanta
+```
+
+The share extension and the Live Activity are not built for the Mac, and the iOS-only
+time-sensitive notification entitlement is left off.
+
+#### A GitHub release of the Mac app
+
+A download from GitHub must be signed with a Developer ID and notarized by Apple; otherwise
+macOS refuses to open it ("cannot be opened" or "damaged"). Notarization is an automated scan,
+not a review, and takes a few minutes. These steps use the account holder's certificate and
+Apple ID, so they are run by hand.
+
+Once per machine:
+
+- Xcode → Settings → Accounts → the team → Manage Certificates → + → **Developer ID
+  Application**. Only the team's Account Holder can create it.
+- An app-specific password from appleid.apple.com, stored for `notarytool`:
+
+```sh
+xcrun notarytool store-credentials pippin-notary --apple-id <apple id> --team-id <team id>
+```
+
+Each release, from the repository root, with `TEAM` set to the team id. Use the core from
+`cmake --preset catalyst` above.
+
+```sh
+xcodebuild -project port/apps/Pippin/Pippin.xcodeproj -scheme Pippin -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build-xcode-catalyst/Pippin.xcarchive archive CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM="$TEAM" ENABLE_HARDENED_RUNTIME=YES
+```
+
+```sh
+APP=build-xcode-catalyst/Pippin.xcarchive/Products/Applications/Pippin.app
+codesign --verify --deep --strict --verbose=2 "$APP" && codesign -dv "$APP" 2>&1 | grep flags
+```
+
+The flags line must include `runtime`. Then zip, notarize, staple the ticket to the app and zip
+again, since a ticket cannot be stapled to a zip:
+
+```sh
+ditto -c -k --keepParent "$APP" build-xcode-catalyst/Pippin-mac.zip
+xcrun notarytool submit build-xcode-catalyst/Pippin-mac.zip --keychain-profile pippin-notary --wait
+xcrun stapler staple "$APP"
+spctl -a -vv "$APP"
+ditto -c -k --keepParent "$APP" "build-xcode-catalyst/Pippin-mac-$(defaults read "$PWD/$APP/Contents/Info" CFBundleShortVersionString).zip"
+```
+
+`spctl` must say `source=Notarized Developer ID`. If `notarytool` reports `Invalid`,
+`xcrun notarytool log <submission id> --keychain-profile pippin-notary` lists each problem.
+Attach the versioned zip to a GitHub release. The download carries the bundled pack staged by
+`stage_data.py` (Step 2), so stage the pack before archiving.
 
 ### Simulated GPS
 
@@ -618,7 +710,8 @@ Three things App Store Connect rejects a build for, none of which the export che
   bundle id stays editable in App Information until the first build is uploaded. The export
   succeeds either way — this fails at upload.
 * **A build number already used.** `CURRENT_PROJECT_VERSION` must be higher than every build
-  previously uploaded for that version string, and all three targets must carry the same one or
+  previously uploaded for that version string (the version hook changes the string on every
+  commit, so a fresh commit normally makes this moot), and all three targets must carry the same one or
   the extension fails validation. `manageAppVersionAndBuildNumber` is `false` in the plist so
   that the number in the archive is the number that arrives.
 * **A missing `ITSAppUsesNonExemptEncryption`.** Absent, every upload stops for a manual

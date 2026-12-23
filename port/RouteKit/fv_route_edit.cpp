@@ -33,6 +33,8 @@ constexpr LineKind kLegKindCycle[] = {LineKind::kGreatCircle, LineKind::kRhumb,
 
 RouteEditSession::RouteEditSession(RouteOverlay& overlay) : overlay_(overlay) {}
 
+RouteEditSession::~RouteEditSession() { WaitForDragQuery(); }
+
 // ---------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------
@@ -276,6 +278,32 @@ bool RouteEditSession::BeginDrag(const std::string& label, PixelPoint at) {
   drag_.moved = false;
   drag_.was_dirty = overlay_.is_dirty();
 
+  live_ = LiveDrag{};
+  ++drag_generation_;
+  if (overlay_.has_plan() && overlay_.planner() != nullptr) {
+    live_.active = true;
+    live_.saved_plan = overlay_.plan();
+    live_.is_bicycle = live_.saved_plan.is_bicycle;
+    // Replanned the way it was planned, as ToggleAvoidHills does.
+    if (live_.is_bicycle) {
+      live_.options = BicycleOptions();
+    } else {
+      live_.options.avoid_hills_penalty = overlay_.avoid_hills_penalty();
+    }
+    const std::vector<RouteWaypoint>& wps = overlay_.waypoints();
+    for (size_t i = 0; i < wps.size(); ++i) {
+      if (&wps[i] == found) live_.index = i;
+    }
+    // A plan without one leg per pair cannot be spliced; its legs then show
+    // as straight lines between the stops until release.
+    if (live_.saved_plan.legs.size() + 1 == wps.size()) {
+      live_.base_legs = live_.saved_plan.legs;
+    } else {
+      for (size_t i = 0; i + 1 < wps.size(); ++i)
+        live_.base_legs.push_back({wps[i].position, wps[i + 1].position});
+    }
+  }
+
   // Once the press is taken every move belongs to this overlay, whatever is
   // drawn on top of it and wherever the cursor wanders. Without a host (a
   // plain script) the gesture still works, uncaptured.
@@ -299,14 +327,39 @@ bool RouteEditSession::DragTo(PixelPoint at) {
   const EditPosition p = ResolvePixel(at);
   if (!p.valid) return true;  // off the projection: hold position
   MoveTo(drag_.label, p.position);
+  if (live_.active) {
+    // The legs beside the waypoint are straight until a query for this
+    // position comes back.
+    const std::vector<RouteWaypoint>& wps = overlay_.waypoints();
+    live_.touched.clear();
+    if (live_.index > 0)
+      live_.touched.push_back({wps[live_.index - 1].position, wps[live_.index].position});
+    if (live_.index + 1 < wps.size())
+      live_.touched.push_back({wps[live_.index].position, wps[live_.index + 1].position});
+    live_.touched_pending = true;
+    ++live_.posted;
+    live_.last_move = std::chrono::steady_clock::now();
+    ShowPreview();
+    if (drag_pause_ms_ == 0) StartLegQuery();
+  }
   return true;
 }
 
 bool RouteEditSession::EndDrag(PixelPoint at) {
   if (!drag_.active) return false;
   if (drag_.moved) DragTo(at);  // commit the release position
+  const bool replan = live_.active && drag_.moved;
+  const RoutePlanOptions options = live_.options;
+  live_ = LiveDrag{};
+  ++drag_generation_;
   drag_ = Drag{};
   if (app::OverlayHost* host = overlay_.host()) host->ReleaseMouse(overlay_);
+  if (replan) {
+    // The whole route, not a splice of the previews: the through route binds
+    // turn restrictions at every stop, so the result matches a fresh replan.
+    overlay_.ClearDragPreview();
+    overlay_.FollowRoads(options);
+  }
   return true;
 }
 
@@ -315,6 +368,10 @@ bool RouteEditSession::CancelDrag() {
   const Drag d = drag_;
   drag_ = Drag{};
   if (app::OverlayHost* host = overlay_.host()) host->ReleaseMouse(overlay_);
+  const bool restore_plan = live_.active;
+  RoutePlan saved_plan = std::move(live_.saved_plan);
+  live_ = LiveDrag{};
+  ++drag_generation_;
 
   if (!d.moved) return true;  // nothing happened; nothing to undo
   if (!undo_.empty()) {
@@ -326,8 +383,78 @@ bool RouteEditSession::CancelDrag() {
   } else {
     MoveTo(d.label, d.origin);
   }
+  if (restore_plan) overlay_.RestorePlan(std::move(saved_plan));
   if (overlay_.is_dirty() && !d.was_dirty) overlay_.set_dirty(false);
   return true;
+}
+
+void RouteEditSession::ShowPreview() {
+  RouteDragPreview preview;
+  preview.is_bicycle = live_.is_bicycle;
+  const size_t first = live_.index > 0 ? live_.index - 1 : 0;
+  preview.legs = SpliceLegs(live_.base_legs, first, live_.touched);
+  preview.pending.assign(preview.legs.size(), false);
+  for (size_t i = 0; i < live_.touched.size() && first + i < preview.pending.size(); ++i)
+    preview.pending[first + i] = live_.touched_pending;
+  overlay_.SetDragPreview(std::move(preview));
+}
+
+void RouteEditSession::StartLegQuery() {
+  if (query_.pending || !live_.active || live_.shown == live_.posted) return;
+  const RoutePlanner* planner = overlay_.planner();
+  if (planner == nullptr) return;
+  if (query_.thread.joinable()) query_.thread.join();
+
+  std::vector<GeoPoint> stops;
+  for (const RouteWaypoint& w : overlay_.waypoints()) stops.push_back(w.position);
+  const RoutePlanOptions options = overlay_.PlanOptionsFor(live_.options);
+  const size_t index = live_.index;
+  auto result = std::make_shared<LegResult>();
+
+  query_.pending = true;
+  query_.generation = drag_generation_;
+  query_.seq = live_.posted;
+  query_.result = result;
+  query_.thread = std::thread([planner, stops = std::move(stops), index, options, result]() {
+    result->plan = planner->PlanLegsAround(stops, index, options);
+    result->done.store(true, std::memory_order_release);
+  });
+}
+
+void RouteEditSession::WaitForDragQuery() {
+  if (query_.thread.joinable()) query_.thread.join();
+}
+
+bool RouteEditSession::drag_replan_pending() const {
+  return query_.pending || (live_.active && live_.shown != live_.posted);
+}
+
+bool RouteEditSession::PollDrag() {
+  bool changed = false;
+  if (query_.pending && query_.result->done.load(std::memory_order_acquire)) {
+    if (query_.thread.joinable()) query_.thread.join();
+    query_.pending = false;
+    const std::shared_ptr<LegResult> result = std::move(query_.result);
+    // Only the newest position's legs are shown; an older one's would join
+    // the route somewhere the waypoint no longer is.
+    if (live_.active && query_.generation == drag_generation_ &&
+        query_.seq == live_.posted) {
+      std::vector<std::vector<GeoPoint>>& legs = result->plan.legs;
+      // A leg that would not route at all keeps its straight line, drawn as
+      // a road leg like the per-pair fallback draws it.
+      if (legs.size() == live_.touched.size()) live_.touched = std::move(legs);
+      live_.touched_pending = false;
+      live_.shown = live_.posted;
+      ShowPreview();
+      changed = true;
+    }
+  }
+  if (live_.active && !query_.pending && live_.shown != live_.posted) {
+    const auto rested = std::chrono::steady_clock::now() - live_.last_move;
+    if (drag_pause_ms_ == 0 || rested >= std::chrono::milliseconds(drag_pause_ms_))
+      StartLegQuery();
+  }
+  return changed;
 }
 
 // ---------------------------------------------------------------------------

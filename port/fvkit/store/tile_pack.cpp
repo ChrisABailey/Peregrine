@@ -12,11 +12,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 
 #include "fvkit/canvas/cpu_canvas.h"
 #include "fvkit/tools/png_io.h"
+#include "fvkit/formats/frame_metadata.h"
 #include "fvkit/formats/scan_interrupt.h"
 
 namespace fv {
@@ -472,6 +474,88 @@ Status TilePackWriter::Close() {
   c.Step(&s);
   db_.Close();
   return s;
+}
+
+// ---------------------------------------------------------------------------
+// Header metadata
+// ---------------------------------------------------------------------------
+
+Status DescribeTilePackFrame(const std::string& path, std::vector<FrameMetadataRow>* out) {
+  if (out == nullptr) return Status::Error(kInvalidArg, "out is null");
+  out->clear();
+  std::string file = path;
+  int level = -1;
+  const size_t hash = path.rfind("#z=");
+  if (hash != std::string::npos) {
+    file = path.substr(0, hash);
+    level = std::atoi(path.c_str() + hash + 3);
+  }
+  detail::SqliteDb db;
+  Status s = db.OpenReadOnly(file);
+  if (!s.ok()) return s;
+  auto add = [out](const char* key, std::string value) {
+    if (!value.empty()) out->push_back(FrameMetadataRow{key, std::move(value)});
+  };
+  auto num = [](double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.6f", v);
+    return std::string(buf);
+  };
+
+  detail::SqliteStmt c;
+  s = c.Prepare(db,
+                "SELECT table_name, identifier, description, last_change, min_x, min_y, "
+                "max_x, max_y, srs_id FROM gpkg_contents WHERE data_type='tiles' LIMIT 1");
+  if (!s.ok()) return s;
+  if (!c.Step(&s)) return s.ok() ? Status::Error(kUnsupported, "no tiles table in " + file) : s;
+  const std::string table = c.ColText(0);
+  const int64_t srs_id = c.ColInt64(8);
+  add("Table", table);
+  add("Identifier", c.ColText(1));
+  add("Description", c.ColText(2));
+  add("Last change", c.ColText(3));
+  if (c.ColType(4) != SQLITE_NULL)
+    add("Declared bounds (W, S, E, N)", num(c.ColDouble(4)) + ", " + num(c.ColDouble(5)) + ", " +
+                                            num(c.ColDouble(6)) + ", " + num(c.ColDouble(7)));
+
+  detail::SqliteStmt srs;
+  if (srs.Prepare(db, "SELECT srs_name, organization, organization_coordsys_id FROM "
+                      "gpkg_spatial_ref_sys WHERE srs_id=?").ok()) {
+    srs.BindInt64(1, srs_id);
+    if (srs.Step()) {
+      add("Spatial reference", srs.ColText(0));
+      add("SRS organization", srs.ColText(1) + " " + std::to_string(srs.ColInt64(2)));
+    }
+  }
+  add("SRS id", std::to_string(srs_id));
+
+  detail::SqliteStmt m;
+  if (m.Prepare(db, "SELECT MIN(zoom_level), MAX(zoom_level), COUNT(*) FROM gpkg_tile_matrix "
+                    "WHERE table_name=?").ok()) {
+    m.BindText(1, table);
+    if (m.Step() && m.ColInt64(2) > 0)
+      add("Zoom levels", std::to_string(m.ColInt64(0)) + "-" + std::to_string(m.ColInt64(1)) +
+                             " (" + std::to_string(m.ColInt64(2)) + " levels)");
+  }
+  if (level >= 0) {
+    detail::SqliteStmt z;
+    if (z.Prepare(db, "SELECT matrix_width, matrix_height, tile_width, tile_height, pixel_x_size, "
+                      "pixel_y_size FROM gpkg_tile_matrix WHERE table_name=? AND zoom_level=?")
+            .ok()) {
+      z.BindText(1, table);
+      z.BindInt64(2, level);
+      add("Level", std::to_string(level));
+      if (z.Step()) {
+        add("Level tiles", std::to_string(z.ColInt64(0)) + " x " + std::to_string(z.ColInt64(1)) +
+                               " of " + std::to_string(z.ColInt64(2)) + " x " +
+                               std::to_string(z.ColInt64(3)) + " px");
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.3g x %.3g deg/px", z.ColDouble(4), z.ColDouble(5));
+        add("Level resolution", buf);
+      }
+    }
+  }
+  return Status::Ok();
 }
 
 }  // namespace fv

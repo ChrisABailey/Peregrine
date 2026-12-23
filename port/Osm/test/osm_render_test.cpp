@@ -60,7 +60,7 @@ std::string MbtilesPath() {
 std::string StylePath() {
   const char* d = getenv("FVW_OSM_STYLE_DIR");
   if (d == nullptr) return {};
-  const std::string p = std::string(d) + "/peregrine-osm.json";
+  const std::string p = std::string(d) + "/osm-bike-style.json";
   return fs::is_regular_file(p) ? p : std::string();
 }
 

@@ -73,6 +73,48 @@ NS_SWIFT_SENDABLE
 
 @end
 
+/// The kinds of value an extra field holds, spelled as the `fields` table
+/// spells them. An unknown spelling reads as text.
+FOUNDATION_EXPORT NSString *const PPPointFieldTypeText;
+FOUNDATION_EXPORT NSString *const PPPointFieldTypeNumber;
+FOUNDATION_EXPORT NSString *const PPPointFieldTypeDate;
+FOUNDATION_EXPORT NSString *const PPPointFieldTypeUrl;
+FOUNDATION_EXPORT NSString *const PPPointFieldTypePhone;
+
+/// One extra field the document declares (`.fvpoints` schema 4).
+NS_SWIFT_SENDABLE
+@interface PPPointField : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+
+/// The key in `PPMapPoint.extraValues`, unique in the document.
+@property(nonatomic, readonly, copy) NSString *key;
+/// What a sheet labels the row with ("Operating hours").
+@property(nonatomic, readonly, copy) NSString *label;
+/// One of the `PPPointFieldType*` constants; decides the keyboard and whether
+/// the value is a link.
+@property(nonatomic, readonly, copy) NSString *type;
+
+@end
+
+/// One extra field and one point's value for it, in the document's order.
+NS_SWIFT_SENDABLE
+@interface PPPointExtra : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+
+@property(nonatomic, readonly) PPPointField *field;
+/// The value as stored; empty when the point has none.
+@property(nonatomic, readonly, copy) NSString *value;
+
+/// `tel:` for a phone field's value, else nil. Same rule as `PPMapPoint.dialURL`.
+@property(nonatomic, readonly, nullable) NSURL *dialURL;
+/// The value as something openable for a url field, else nil. Same rule as
+/// `PPMapPoint.webURL`.
+@property(nonatomic, readonly, nullable) NSURL *webURL;
+
+@end
+
 /// One point, photographed.
 NS_SWIFT_SENDABLE
 @interface PPMapPoint : NSObject
@@ -96,7 +138,24 @@ NS_SWIFT_SENDABLE
                     elevationFt:(double)elevationFt
                         remarks:(NSString *)remarks
                           phone:(NSString *)phone
-                            url:(NSString *)url NS_DESIGNATED_INITIALIZER;
+                            url:(NSString *)url;
+
+/// As above, with the point's extra field values keyed by field key. Keys no
+/// field declares are kept and written back unchanged.
+- (instancetype)initWithPointId:(int64_t)pointId
+                           name:(NSString *)name
+                     coordinate:(PPGeoPoint)coordinate
+                          shape:(NSString *)shape
+                         sizePx:(double)sizePx
+                       colorHex:(NSString *)colorHex
+                       symbolId:(int64_t)symbolId
+                       category:(NSString *)category
+                    elevationFt:(double)elevationFt
+                        remarks:(NSString *)remarks
+                          phone:(NSString *)phone
+                            url:(NSString *)url
+                    extraValues:(NSDictionary<NSString *, NSString *> *)extraValues
+    NS_DESIGNATED_INITIALIZER;
 
 /// The document's own id, and the handle everything else uses: the store
 /// updates and deletes by it and a hit test answers with it. 0 means not yet
@@ -157,6 +216,16 @@ NS_SWIFT_SENDABLE
 /// nothing. Anything with a scheme already is left exactly as it is,
 /// including `http:`, which may be somebody's local weather station.
 @property(nonatomic, readonly, nullable) NSURL *webURL;
+
+/// Extra field values keyed by field key, undeclared keys included.
+@property(nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *extraValues;
+
+/// The point's extra fields in `fields`' order. With `includeEmpty` NO, fields
+/// without a value are skipped (the info sheet); with YES every field is listed
+/// (the editor). Undeclared keys are never listed.
+- (NSArray<PPPointExtra *> *)extrasWithFields:(NSArray<PPPointField *> *)fields
+                                 includeEmpty:(BOOL)includeEmpty
+    NS_SWIFT_NAME(extras(fields:includeEmpty:));
 
 @end
 

@@ -7,6 +7,12 @@
 
 #include <string>
 
+#include "fvkit/app/search.h"
+
+NSString* PPSearchHouseNumberNote(void) {
+  return @(fv::app::kHouseNumberDroppedNote);
+}
+
 NSString* PPSearchKindWord(PPSearchKind kind) {
   switch (kind) {
     case PPSearchKindPoint:
@@ -46,6 +52,10 @@ PPSearchKind KindOf(pippin::SearchKind k) {
 @implementation PPSearchResult
 
 - (instancetype)initWithRow:(const pippin::SearchRow&)row {
+  return [self initWithRow:row detail:@""];
+}
+
+- (instancetype)initWithRow:(const pippin::SearchRow&)row detail:(NSString*)detail {
   self = [super init];
   if (self == nil) return nil;
   _title = Str(row.title);
@@ -62,6 +72,8 @@ PPSearchKind KindOf(pippin::SearchKind k) {
                    ? YES
                    : NO;
   _distanceMeters = row.distance_m;
+  _houseNumberDropped = row.house_number_dropped ? YES : NO;
+  _detail = [detail copy] ?: @"";
   return self;
 }
 

@@ -248,6 +248,41 @@ TEST(MovingMapOverlay, TrackUpDrawsTheShipUpTheScreenWhenTheShellCanRotate) {
   EXPECT_DOUBLE_EQ(ovl.screen_angle_deg(), 0.0) << "track up IS up";
 }
 
+TEST(MovingMapOverlay, TheCompassTurnsTheMapUntilACourseArrives) {
+  fv::MapProjection proj = Proj();
+  MovingMapOverlay ovl;
+  ovl.SetSlewSettings(Jump());
+  ovl.heading_resolver().SetMinCourseSpeed(1.5);
+  CameraModes modes;
+  modes.auto_rotate = true;
+  ovl.SetModes(modes);
+
+  // Standing still, phone pointing east: no course, so the compass aims.
+  fv::PositionFix still = Fix(32.60, -80.10, -1.0);
+  still.speed_mps = 0.0;
+  still.has_speed = true;
+  ovl.SetCompassHeading(90.0);
+  ovl.PushFix(still);
+  MovingMapTick t = ovl.Tick(proj, 0.1);
+  EXPECT_TRUE(t.heading.from_compass);
+  EXPECT_DOUBLE_EQ(ovl.map_rotation_deg(), 270.0);
+
+  // Turning to face south re-aims the map with no new fix.
+  ovl.SetCompassHeading(180.0);
+  t = ovl.Tick(proj, 0.1);
+  EXPECT_FALSE(t.new_fix);
+  EXPECT_DOUBLE_EQ(ovl.map_rotation_deg(), 180.0);
+
+  // Riding north: the course takes over.
+  fv::PositionFix riding = Fix(32.601, -80.10, 0.0);
+  riding.speed_mps = 5.0;
+  riding.has_speed = true;
+  ovl.PushFix(riding);
+  t = ovl.Tick(proj, 0.1);
+  EXPECT_FALSE(t.heading.from_compass);
+  EXPECT_DOUBLE_EQ(ovl.map_rotation_deg(), 0.0);
+}
+
 // ...and a shell that CANNOT rotate must say so, or it gets a ship pointing at
 // a chart orientation that never happened. No shell in the port can rotate as
 // of MM4 (MapProjection carries no rotation), so this is the live case.

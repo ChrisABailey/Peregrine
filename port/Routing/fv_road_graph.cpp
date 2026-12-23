@@ -590,6 +590,29 @@ RoadArc ForwardArcOf(const Way& e) {
   return a;
 }
 
+/// Pass 0, only with RoadGraphBuildOptions::clip: the IDs of the nodes inside
+/// the clip box, unsorted.
+class ClipPass : public OsmSink {
+ public:
+  ClipPass(const RoadGraphBuildOptions& opts, std::vector<int64_t>* inside)
+      : opts_(opts), inside_(inside) {}
+
+  bool WantWays() const override { return false; }
+  bool Continue() const override { return !opts_.keep_going || opts_.keep_going(); }
+  void Way(const OsmWay&) override {}
+
+  void Node(int64_t id, double lat, double lon) override {
+    const GeoRect& b = opts_.clip_box;
+    if (lat >= b.ll.lat && lat <= b.ur.lat && lon >= b.ll.lon && lon <= b.ur.lon) {
+      inside_->push_back(id);
+    }
+  }
+
+ private:
+  const RoadGraphBuildOptions& opts_;
+  std::vector<int64_t>* inside_;
+};
+
 // Pass 1: ways and restriction relations. Collects the ways worth keeping and
 // every node ID they touch (endpoints twice, so an endpoint always ends up a
 // vertex). Relations come after ways in every OSM file, XML or PBF, so one
@@ -602,13 +625,14 @@ class WayPass : public OsmSink {
           std::unordered_set<int64_t>* seen_way_ids,
           std::vector<PendingRestriction>* restrictions, BeachWays* beach,
           std::unordered_map<int64_t, WayBikeRoutes>* bike_routes,
-          RoadGraphBuildStats* stats)
+          const std::vector<int64_t>* inside, RoadGraphBuildStats* stats)
       : opts_(opts), ways_(ways), ref_uses_(ref_uses), names_(names),
         name_index_(name_index), seen_way_ids_(seen_way_ids),
         restrictions_(restrictions), beach_(beach), bike_routes_(bike_routes),
-        stats_(stats) {}
+        inside_(inside), stats_(stats) {}
 
   bool WantNodes() const override { return false; }
+  bool Continue() const override { return !opts_.keep_going || opts_.keep_going(); }
   bool WantRelations() const override {
     return opts_.honor_turn_restrictions || opts_.beaches || opts_.bike_routes;
   }
@@ -689,10 +713,15 @@ class WayPass : public OsmSink {
     if (beach_ != nullptr) CollectBeach(w);
     KeptWay kept;
     const WayVerdict verdict = ReadWay(w, opts_, &kept);
-    if (verdict == WayVerdict::kDroppedAccess) ++stats_->ways_dropped_access;
+    // Tags first: the clip test is a search per ref, and most ways are not roads.
+    if (verdict == WayVerdict::kDroppedAccess && Touches(w.refs)) ++stats_->ways_dropped_access;
     if (verdict != WayVerdict::kKept) return;
 
     if (w.refs.size() < 2) return;
+    if (!Touches(w.refs)) {
+      ++stats_->ways_clipped;
+      return;
+    }
 
     // Adjacent extracts overlap: the API returns a way that crosses the bbox
     // in full, so the same way ID appears in two files. Taking it twice would
@@ -718,6 +747,15 @@ class WayPass : public OsmSink {
   }
 
  private:
+  /// True when there is no clip or some ref is inside the clip box.
+  bool Touches(const std::vector<int64_t>& refs) const {
+    if (inside_ == nullptr) return true;
+    for (int64_t ref : refs) {
+      if (std::binary_search(inside_->begin(), inside_->end(), ref)) return true;
+    }
+    return false;
+  }
+
   // A `forward` member is signed only in the way's direction, `backward` only
   // against it. Relation members (super-routes) are skipped: their children
   // are routes in their own right. A relation seen twice in merged inputs
@@ -739,6 +777,7 @@ class WayPass : public OsmSink {
     const bool coast = *natural == "coastline" && w.refs.size() >= 2;
     const bool polygon = !coast && IsBeachPolygon(w);
     if (!coast && !polygon) return;
+    if (!Touches(w.refs)) return;
     if (!beach_->seen.insert(w.id).second) return;
     if (coast) {
       beach_->coastlines.push_back(w.refs);
@@ -770,6 +809,7 @@ class WayPass : public OsmSink {
   std::vector<PendingRestriction>* restrictions_;
   BeachWays* beach_;
   std::unordered_map<int64_t, WayBikeRoutes>* bike_routes_;
+  const std::vector<int64_t>* inside_;  // sorted; null without a clip
   RoadGraphBuildStats* stats_;
 };
 
@@ -780,11 +820,13 @@ class WayPass : public OsmSink {
 // `needed`.
 class NodePass : public OsmSink {
  public:
-  NodePass(const std::vector<int64_t>& needed, std::vector<int32_t>* coords,
-           std::vector<uint16_t>* barriers, std::vector<uint8_t>* signals)
-      : needed_(needed), coords_(coords), barriers_(barriers), signals_(signals) {}
+  NodePass(const RoadGraphBuildOptions& opts, const std::vector<int64_t>& needed,
+           std::vector<int32_t>* coords, std::vector<uint16_t>* barriers,
+           std::vector<uint8_t>* signals)
+      : opts_(opts), needed_(needed), coords_(coords), barriers_(barriers), signals_(signals) {}
 
   bool WantWays() const override { return false; }
+  bool Continue() const override { return !opts_.keep_going || opts_.keep_going(); }
   bool WantNodeTags() const override { return barriers_ != nullptr || signals_ != nullptr; }
   void Way(const OsmWay&) override {}
 
@@ -818,6 +860,7 @@ class NodePass : public OsmSink {
     return static_cast<size_t>(it - needed_.begin());
   }
 
+  const RoadGraphBuildOptions& opts_;
   const std::vector<int64_t>& needed_;
   std::vector<int32_t>* coords_;
   std::vector<uint16_t>* barriers_;
@@ -1702,6 +1745,23 @@ Status BuildRoadGraph(const std::vector<std::string>& inputs,
   std::vector<std::string> names(1);  // names[0] == "" == "unnamed"
   std::unordered_map<std::string, uint32_t> name_index;
 
+  auto stopped = [&options] { return options.keep_going && !options.keep_going(); };
+  auto interrupted = [] { return Status::Error(kInterrupted, "BuildRoadGraph: cancelled"); };
+
+  // --- pass 0: nodes inside the clip box ----------------------------------
+  std::vector<int64_t> inside;
+  if (options.clip) {
+    ClipPass pass(options, &inside);
+    for (const std::string& path : inputs) {
+      Status s = ReadOsmFile(path, &pass);
+      if (!s.ok()) return s;
+    }
+    if (stopped()) return interrupted();
+    std::sort(inside.begin(), inside.end());
+    inside.erase(std::unique(inside.begin(), inside.end()), inside.end());
+    st.clip_nodes_inside = static_cast<int64_t>(inside.size());
+  }
+
   // --- pass 1: ways -------------------------------------------------------
   // The de-duplication set is only worth its memory when more than one file
   // is being merged: a single OSM file cannot contain a way twice.
@@ -1712,12 +1772,15 @@ Status BuildRoadGraph(const std::vector<std::string>& inputs,
   {
     WayPass pass(options, &ways, &ref_uses, &names, &name_index,
                  inputs.size() > 1 ? &seen_way_ids : nullptr, &pending_restrictions,
-                 options.beaches ? &beach_ways : nullptr, &bike_routes, &st);
+                 options.beaches ? &beach_ways : nullptr, &bike_routes,
+                 options.clip ? &inside : nullptr, &st);
     for (const std::string& path : inputs) {
       Status s = ReadOsmFile(path, &pass);
       if (!s.ok()) return s;
     }
   }
+  std::vector<int64_t>().swap(inside);
+  if (stopped()) return interrupted();
   // Relations follow the ways in the file, so routes are attached afterwards.
   if (!bike_routes.empty()) {
     for (KeptWay& w : ways) {
@@ -1756,13 +1819,14 @@ Status BuildRoadGraph(const std::vector<std::string>& inputs,
   std::vector<uint8_t> signal_at;
   if (options.traffic_signals) signal_at.assign(needed.size(), 0);
   {
-    NodePass pass(needed, &coords, options.honor_access ? &barrier_at : nullptr,
+    NodePass pass(options, needed, &coords, options.honor_access ? &barrier_at : nullptr,
                   options.traffic_signals ? &signal_at : nullptr);
     for (const std::string& path : inputs) {
       Status s = ReadOsmFile(path, &pass);
       if (!s.ok()) return s;
     }
   }
+  if (stopped()) return interrupted();
   for (size_t i = 0; i < needed.size(); ++i) {
     if (coords[2 * i] != kNoCoord) ++st.nodes_resolved;
   }

@@ -371,6 +371,13 @@ const std::vector<fv::nav::Maneuver>& RouteStore::RouteManeuvers() const {
   return overlay_->has_plan() ? overlay_->plan().maneuvers : kNone;
 }
 
+const std::vector<fv::RouteBeachStretch>& RouteStore::RouteBeach() const {
+  static const std::vector<fv::RouteBeachStretch> kNone;
+  if (straight_legs_) return kNone;
+  if (overlay_->has_detour()) return overlay_->detour().beach;
+  return overlay_->has_plan() ? overlay_->plan().beach : kNone;
+}
+
 fv::GpxDocument RouteStore::ExportGpx(const std::string& name) const {
   fv::GpxDocument doc;
   const std::vector<fv::RouteWaypoint>& stops = overlay_->waypoints();

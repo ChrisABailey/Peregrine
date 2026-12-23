@@ -125,6 +125,12 @@ struct SearchQuery {
   size_t max_results = 50;
 
   SearchOrder order = SearchOrder::kAuto;
+
+  /// When the text finds nothing and starts with a house number ("321 ruddy
+  /// turnstone"), search again without the number. Map data stores street
+  /// names, not addresses; results of the second search have
+  /// `house_number_dropped` set so the caller can say so.
+  bool house_number_fallback = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -158,6 +164,8 @@ struct SearchResult {
   // spatial-only query leaves every result at 0, which is what makes
   // kBestMatch degrade cleanly into "whatever the distance says".
   int match_quality = 0;
+  /// Found only after a leading house number was removed from the text.
+  bool house_number_dropped = false;
 
   Overlay* overlay = nullptr;
   uint64_t feature = 0;
@@ -201,6 +209,13 @@ class SearchProvider {
 //   2  every query token is a prefix of some candidate token, in any order
 //      ("rud tur", "turnstone rud")
 //
+// Token comparison ignores one trailing period and treats common street
+// abbreviations as their long forms on either side: St/Street (and Saint),
+// Rd, Dr, Ln, Ct, Ave, Blvd, Pkwy, Hwy, Pl, Cir, Ter, the compass points
+// N..SW, and the ordinals 1st..10th. "ruddy turnstone dr" and "ruddy
+// turnstone dri" both find Ruddy Turnstone Drive. Such a match is always
+// quality 2: levels 0 and 1 compare the literal text.
+//
 // An EMPTY query matches everything at quality 0 — a spatial-only search is
 // not a text search that everything happens to fail.
 //
@@ -215,6 +230,16 @@ int TextMatchQuality(const std::string& query, const std::string& candidate);
 // The two lines a ten-line provider actually writes. `SearchTextAccepts` is
 // TextMatchQuality plus the empty-query case, and it writes the quality
 // straight into the result the provider is about to append.
+/// Splits a leading house number off `text`: the first word is digits with an
+/// optional letter suffix ("321", "321B", "321-B", "321,"), and at least one
+/// word follows. Returns false, leaving `rest` alone, otherwise.
+bool SplitLeadingHouseNumber(const std::string& text, std::string* rest);
+
+/// What a search list says above results that have `house_number_dropped`.
+inline constexpr char kHouseNumberDroppedNote[] =
+    "Street numbers are not stored in the map data. Using the general road "
+    "location.";
+
 bool SearchTextAccepts(const SearchQuery& q, const std::string& label,
                        int* out_quality);
 // True when `p` is inside `q.area`, or when there is no area. Providers see
@@ -259,6 +284,10 @@ class SearchSession {
                                    const std::atomic<bool>& cancel) const;
 
  private:
+  /// One pass over the stack, without the house-number fallback.
+  std::vector<SearchResult> SearchOnce(const SearchQuery& q,
+                                       const std::atomic<bool>& cancel) const;
+
   const OverlayManager& manager_;
 };
 

@@ -258,6 +258,180 @@ TEST(PointOverlay, ASchema2DocumentOpensAndIsSavedForward) {
   std::remove(spec.c_str());
 }
 
+/// A schema-3 file opens with no extra fields and saves as schema 4, points unchanged.
+TEST(PointOverlay, ASchema3DocumentOpensAndIsSavedAsSchema4) {
+  const std::string spec = TempSpec("v3");
+  std::remove(spec.c_str());
+  {
+    fv::detail::SqliteDb db;
+    ASSERT_TRUE(db.Open(spec).ok());
+    ASSERT_TRUE(db.Exec("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
+                        "INSERT INTO meta VALUES('schema_version','3');"
+                        "CREATE TABLE points("
+                        "  id INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+                        "  lat REAL NOT NULL, lon REAL NOT NULL,"
+                        "  shape TEXT NOT NULL, size_px REAL NOT NULL,"
+                        "  color TEXT NOT NULL, category TEXT NOT NULL,"
+                        "  elevation_ft REAL NOT NULL, remarks TEXT NOT NULL,"
+                        "  symbol_id INTEGER NOT NULL DEFAULT 0,"
+                        "  phone TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '');"
+                        "INSERT INTO points VALUES(7,'Freshfields',32.6323,-80.1102,"
+                        "  'star',14,'#102030','shop',3,'village','0','555','https://x.invalid');")
+                    .ok());
+  }
+  PointOverlay o;
+  ASSERT_TRUE(o.FileOpen(spec).ok());
+  ASSERT_EQ(1u, o.points().size());
+  EXPECT_TRUE(o.fields().empty());
+  EXPECT_TRUE(o.points()[0].extra.empty());
+  const MapPoint before = o.points()[0];
+  ASSERT_TRUE(o.FileSaveAs(spec, 0).ok());
+
+  {
+    fv::detail::SqliteDb db;
+    ASSERT_TRUE(db.OpenReadOnly(spec).ok());
+    fv::detail::SqliteStmt q;
+    ASSERT_TRUE(q.Prepare(db, "SELECT value FROM meta WHERE key='schema_version'").ok());
+    ASSERT_TRUE(q.Step());
+    EXPECT_EQ("4", q.ColText(0));
+    q.Finalize();
+    fv::detail::SqliteStmt e;
+    ASSERT_TRUE(e.Prepare(db, "SELECT extra FROM points").ok());
+    ASSERT_TRUE(e.Step());
+    EXPECT_EQ("{}", e.ColText(0));
+  }
+
+  PointOverlay again;
+  ASSERT_TRUE(again.FileOpen(spec).ok());
+  ASSERT_EQ(1u, again.points().size());
+  const MapPoint& after = again.points()[0];
+  EXPECT_EQ(before.id, after.id);
+  EXPECT_EQ(before.name, after.name);
+  EXPECT_DOUBLE_EQ(before.position.lat, after.position.lat);
+  EXPECT_DOUBLE_EQ(before.position.lon, after.position.lon);
+  EXPECT_EQ(PointShape::kStar, after.shape);
+  EXPECT_DOUBLE_EQ(14.0, after.size_px);
+  EXPECT_EQ("#102030", fv::PointColorToString(after.color));
+  EXPECT_EQ("shop", after.category);
+  EXPECT_DOUBLE_EQ(3.0, after.elevation_ft);
+  EXPECT_EQ("village", after.remarks);
+  EXPECT_EQ("555", after.phone);
+  EXPECT_EQ("https://x.invalid", after.url);
+  std::remove(spec.c_str());
+}
+
+/// Extra field declarations keep their order and types; values keep their keys.
+TEST(PointOverlay, ExtraFieldsRoundTripWithTypesAndOrder) {
+  const std::string spec = TempSpec("extra");
+  std::remove(spec.c_str());
+  PointOverlay out("Cafes");
+  out.SetFields({{"operating_hours", "Operating hours", fv::PointFieldType::kText},
+                 {"seats", "Seats", fv::PointFieldType::kNumber},
+                 {"opened", "Opened", fv::PointFieldType::kDate},
+                 {"menu", "Menu", fv::PointFieldType::kUrl},
+                 {"bar", "Bar", fv::PointFieldType::kPhone}});
+  MapPoint p = MakePoint(1, "Java Joe", 32.6, -80.1);
+  p.extra = {{"operating_hours", "7-3"}, {"seats", "42"}, {"opened", "2019-05-01"},
+             {"menu", "https://menu.invalid"}, {"bar", "555 0100"}, {"undeclared", "kept"},
+             {"empty", ""}};
+  MapPoint bare = MakePoint(2, "Bare", 32.61, -80.11);
+  out.SetPoints({p, bare});
+  ASSERT_TRUE(out.FileSaveAs(spec, 0).ok());
+
+  {
+    fv::detail::SqliteDb db;
+    ASSERT_TRUE(db.OpenReadOnly(spec).ok());
+    fv::detail::SqliteStmt q;
+    ASSERT_TRUE(q.Prepare(db, "SELECT json_type(extra, '$.seats') FROM points WHERE id=1").ok());
+    ASSERT_TRUE(q.Step());
+    EXPECT_EQ("integer", q.ColText(0)) << "a number field's value is stored as a JSON number";
+  }
+
+  PointOverlay in;
+  ASSERT_TRUE(in.FileOpen(spec).ok());
+  ASSERT_EQ(5u, in.fields().size());
+  const char* keys[] = {"operating_hours", "seats", "opened", "menu", "bar"};
+  const fv::PointFieldType types[] = {fv::PointFieldType::kText, fv::PointFieldType::kNumber,
+                                      fv::PointFieldType::kDate, fv::PointFieldType::kUrl,
+                                      fv::PointFieldType::kPhone};
+  for (size_t i = 0; i < 5; ++i) {
+    EXPECT_EQ(keys[i], in.fields()[i].key);
+    EXPECT_EQ(types[i], in.fields()[i].type);
+  }
+  EXPECT_EQ("Operating hours", in.fields()[0].label);
+  ASSERT_EQ(2u, in.points().size());
+  const auto& extra = in.points()[0].extra;
+  EXPECT_EQ("7-3", extra.at("operating_hours"));
+  EXPECT_EQ("42", extra.at("seats"));
+  EXPECT_EQ("2019-05-01", extra.at("opened"));
+  EXPECT_EQ("https://menu.invalid", extra.at("menu"));
+  EXPECT_EQ("555 0100", extra.at("bar"));
+  EXPECT_EQ("kept", extra.at("undeclared"));
+  EXPECT_EQ(0u, extra.count("empty"));
+  EXPECT_TRUE(in.points()[1].extra.empty());
+  std::remove(spec.c_str());
+}
+
+/// AddField appends a new key and replaces an existing one in place.
+TEST(PointOverlay, AddFieldAppendsOrReplacesByKey) {
+  PointOverlay o;
+  EXPECT_FALSE(o.AddField({"", "Nothing", fv::PointFieldType::kText}));
+  ASSERT_TRUE(o.AddField({"a", "A", fv::PointFieldType::kText}));
+  ASSERT_TRUE(o.AddField({"b", "B", fv::PointFieldType::kText}));
+  ASSERT_TRUE(o.AddField({"a", "Again", fv::PointFieldType::kNumber}));
+  ASSERT_EQ(2u, o.fields().size());
+  EXPECT_EQ("a", o.fields()[0].key);
+  EXPECT_EQ("Again", o.fields()[0].label);
+  EXPECT_EQ(fv::PointFieldType::kNumber, o.FindField("a")->type);
+  EXPECT_EQ(nullptr, o.FindField("c"));
+  EXPECT_TRUE(o.is_dirty());
+}
+
+/// Extra values show in the info sheet after the fixed fields, in field order.
+TEST(PointOverlay, TheInfoSheetListsExtrasAfterTheFixedFields) {
+  const fv::MapProjection proj = HarbourProj();
+  PointOverlay o("Marks");
+  o.SetFields({{"hours", "Operating hours", fv::PointFieldType::kText},
+               {"keeper", "Keeper", fv::PointFieldType::kText}});
+  MapPoint p = MakePoint(11, "Charleston Light", 32.74, -79.89);
+  p.url = "https://light.invalid";
+  p.extra = {{"keeper", "USCG"}, {"hours", "dusk to dawn"}};
+  o.SetPoints({p});
+  const auto sheet = o.InfoAt(proj, {400, 300}, 8.0);
+  ASSERT_TRUE(sheet.has_value());
+  std::vector<std::string> keys;
+  for (const auto& r : sheet->rows) keys.push_back(r.key);
+  const std::vector<std::string> want = {"Name", "Position", "Elevation", "URL",
+                                         "Operating hours", "Keeper", "Layer"};
+  EXPECT_EQ(want, keys);
+  EXPECT_EQ("dusk to dawn", sheet->rows[4].value);
+}
+
+/// A text extra is searched when the label does not match; other types are not.
+TEST(PointOverlay, TextExtrasAreFoundBySearch) {
+  PointOverlay o("Cafes");
+  o.SetFields({{"hours", "Operating hours", fv::PointFieldType::kText},
+               {"menu", "Menu", fv::PointFieldType::kUrl}});
+  MapPoint a = MakePoint(1, "Java Joe", 32.6, -80.1);
+  a.extra = {{"hours", "sunrise to noon"}, {"menu", "https://sunrise.invalid"}};
+  MapPoint b = MakePoint(2, "Sunrise Bakery", 32.61, -80.11);
+  MapPoint c = MakePoint(3, "Night Owl", 32.62, -80.12);
+  c.extra = {{"menu", "https://sunrise.invalid"}};
+  o.SetPoints({a, b, c});
+
+  fv::app::SearchQuery q;
+  q.text = "sunrise";
+  std::atomic<bool> cancel{false};
+  std::vector<fv::app::SearchResult> out;
+  o.Search(q, cancel, out);
+  ASSERT_EQ(2u, out.size());
+  EXPECT_EQ("Java Joe", out[0].title);
+  EXPECT_EQ(2, out[0].match_quality);
+  EXPECT_NE(std::string::npos, out[0].detail.find("Operating hours: sunrise to noon"));
+  EXPECT_EQ("Sunrise Bakery", out[1].title);
+  EXPECT_EQ(1, out[1].match_quality);
+}
+
 TEST(PointOverlay, UpdateReplacesInPlaceAndRefusesAnIdThatIsNotThere) {
   PointOverlay o;
   o.SetPoints({MakePoint(1, "A", 1, 1), MakePoint(2, "B", 2, 2)});
@@ -1206,4 +1380,28 @@ TEST(PointOverlay, DrawMarkerAtStampsWhatOnDrawStamps) {
   EXPECT_GT(inked, 0);
   EXPECT_EQ(0, differing);
   EXPECT_FALSE(o.DrawMarkerAt(proj, stamped, 2, x, y).ok());
+}
+
+TEST(PointOverlay, AnInsetDrawKeepsTheMainProjectionForPicks) {
+  const fv::MapProjection proj = HarbourProj();
+  PointOverlay o;
+  MapPoint p = MakePoint(1, "X", 32.74, -79.89);
+  p.color = fv::FvColor{0, 0, 255, 255};
+  o.SetPoints({p});
+  fv::CpuCanvas main(800, 600);
+  ASSERT_TRUE(o.OnDraw(proj, main).ok());
+
+  fv::MapProjection inset = proj;
+  ASSERT_TRUE(inset.SetSurfaceSize(200, 200).ok());
+  inset.SetInset(true);
+  fv::CpuCanvas lens(200, 200);
+  lens.Clear(fv::FvColor{255, 255, 255, 255});
+  ASSERT_TRUE(o.OnDraw(inset, lens).ok());
+  EXPECT_EQ(o.last_projection().SurfaceSize().width, 800);
+  EXPECT_FALSE(o.last_projection().Inset());
+  // The inset still drew the marker.
+  int blue = 0;
+  for (int y = 0; y < 200; ++y)
+    for (int x = 0; x < 200; ++x) blue += lens.Buffer().Row(y)[4 * x + 2] > 200 && lens.Buffer().Row(y)[4 * x] < 60;
+  EXPECT_GT(blue, 0);
 }

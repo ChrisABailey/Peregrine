@@ -39,8 +39,7 @@ final class ChartDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
 
     /// `Library/Application Support/Charts/Downloads`, beside the chart store.
     static func downloadsURL() -> URL? {
-        guard let url = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        guard let url = DocumentFolder.support?
             .appendingPathComponent("Charts/Downloads", isDirectory: true) else { return nil }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
@@ -198,8 +197,7 @@ enum ChartCatalog {
 
     /// `Library/Caches/ENCProdCat.xml`.
     static func cacheURL() -> URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("ENCProdCat.xml")
+        DocumentFolder.caches?.appendingPathComponent("ENCProdCat.xml")
     }
 
     /// The current catalog on disk. The cached copy is reused when NOAA

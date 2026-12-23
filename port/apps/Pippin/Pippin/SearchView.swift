@@ -80,6 +80,9 @@ struct SearchView: View {
     /// re-ordering under a thumb rather than protecting the search.
     private static let debounce = Duration.milliseconds(200)
 
+    /// Long enough for the tool card to put the field in the window.
+    private static let focusRetry = Duration.milliseconds(150)
+
     var body: some View {
         VStack(spacing: 0) {
             field
@@ -114,6 +117,13 @@ struct SearchView: View {
         // box has already answered the question, and the keyboard would hide
         // the rows the pre-fill exists to show.
         .onAppear { fieldFocused = text.isEmpty }
+        // In the iPad's tool card the field appears before it is in the window
+        // and the request above is dropped; asking again is harmless in a sheet.
+        .task {
+            guard text.isEmpty else { return }
+            try? await Task.sleep(for: Self.focusRetry)
+            if !Task.isCancelled && text.isEmpty { fieldFocused = true }
+        }
         // Select all when the field is tapped, or typing "marsh" into a box
         // reading "Boardwalk" asks for "Boardwalkmarsh". SwiftUI has no
         // spelling for this. The only text field in this sheet is the one
@@ -161,6 +171,15 @@ struct SearchView: View {
         if results.isEmpty {
             emptyState
         } else {
+            // Every row carries the same flag; the core sets it for the whole answer.
+            if results.first?.houseNumberDropped == true {
+                Text(PPSearchHouseNumberNote())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            }
             List(Array(results.enumerated()), id: \.offset) { _, result in
                 Button {
                     onChoose(result)
@@ -173,7 +192,8 @@ struct SearchView: View {
         }
     }
 
-    /// One result: symbol, name, and the distance on the trailing edge. The
+    /// One result: symbol, name (with its layer under it for a layer
+    /// feature), and the distance on the trailing edge. The
     /// distance is set apart rather than appended because it is how a rider
     /// chooses between two rows that read the same. It is the same metre the
     /// router prices a leg in, so a row and the route agree.
@@ -184,9 +204,17 @@ struct SearchView: View {
         HStack(spacing: 10) {
             SearchKindIcon(kind: result.kind)
                 .frame(width: iconSlot)
-            Text(result.title)
-                .font(.body)
-                .lineLimit(2)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(result.title)
+                    .font(.body)
+                    .lineLimit(2)
+                // The layer a feature-layer result came from; empty otherwise.
+                if !result.detail.isEmpty {
+                    Text(result.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 12)
             if result.distanceMeters > 0 {
                 Text(display.units.distance(result.distanceMeters))

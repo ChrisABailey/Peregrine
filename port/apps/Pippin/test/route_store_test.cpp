@@ -735,7 +735,7 @@ TEST(RouteStore, TheRuleFilesProfilesAreOfferedToAUi) {
 TEST(RouteStore, ABadRuleFileLeavesTheBuiltinWeightsRoutingAndSaysWhy) {
   SKIP_WITHOUT_GRAPH();
   TempDocument doc("bad_rules");
-  RouteStore store(graph, "/nonexistent/route-weights.json", doc.path());
+  RouteStore store(graph, "/nonexistent/bike-weights-beach.json", doc.path());
 
   // `fv::RoutePlanner`'s contract, restated where a shell would meet it: a
   // missing rule file is not an error, it is the builtin weights.

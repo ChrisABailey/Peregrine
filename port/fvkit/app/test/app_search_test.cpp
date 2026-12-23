@@ -185,6 +185,105 @@ TEST(SearchMatch, PunctuationStaysWithItsWord) {
   EXPECT_EQ(1, TextMatchQuality("st. hel", "St. Helena Sound"));
 }
 
+TEST(SearchMatch, StreetTypeAbbreviations) {
+  using fv::app::TextMatchQuality;
+  // Query abbreviated, candidate spelled out, and the reverse. "dr" is also a
+  // literal prefix of "drive", so the whole-string prefix level applies.
+  EXPECT_EQ(1, TextMatchQuality("ruddy turnstone dr", "Ruddy Turnstone Drive"));
+  EXPECT_EQ(2, TextMatchQuality("ruddy turnstone drive", "Ruddy Turnstone Dr"));
+  EXPECT_EQ(2, TextMatchQuality("ruddy dr", "Ruddy Turnstone Drive"));
+  const char* pairs[][2] = {
+      {"st", "street"},    {"rd", "road"},     {"ln", "lane"},
+      {"ct", "court"},     {"ave", "avenue"},  {"blvd", "boulevard"},
+      {"pkwy", "parkway"}, {"hwy", "highway"}, {"pl", "place"},
+      {"cir", "circle"},   {"ter", "terrace"},
+  };
+  for (const auto& p : pairs) {
+    const std::string abbr = std::string("Oak ") + p[0];
+    const std::string full = std::string("Oak ") + p[1];
+    EXPECT_LE(0, TextMatchQuality(abbr, full)) << abbr << " / " << full;
+    EXPECT_EQ(2, TextMatchQuality(full, abbr)) << full << " / " << abbr;
+  }
+  // A different street type is still a miss.
+  EXPECT_EQ(-1, TextMatchQuality("oak rd", "Oak Lane"));
+}
+
+TEST(SearchMatch, AbbreviationsStillPrefixMatch) {
+  using fv::app::TextMatchQuality;
+  // Partial typing of the long form lands on an abbreviated candidate.
+  EXPECT_EQ(2, TextMatchQuality("ruddy turnstone dri", "Ruddy Turnstone Dr"));
+  EXPECT_EQ(1, TextMatchQuality("ruddy turnstone dri", "Ruddy Turnstone Drive"));
+  EXPECT_EQ(2, TextMatchQuality("peachtree northw", "Peachtree St NW"));
+  // An abbreviation is not a prefix of an unrelated longer word.
+  EXPECT_EQ(-1, TextMatchQuality("oak dr", "Oak Dale"));
+}
+
+TEST(SearchMatch, TrailingPeriodIgnored) {
+  using fv::app::TextMatchQuality;
+  EXPECT_EQ(2, TextMatchQuality("ruddy turnstone dr.", "Ruddy Turnstone Drive"));
+  EXPECT_EQ(2, TextMatchQuality("ruddy turnstone drive", "Ruddy Turnstone Dr."));
+  EXPECT_EQ(1, TextMatchQuality("ruddy turnstone dr", "Ruddy Turnstone Dr."));
+  EXPECT_EQ(2, TextMatchQuality("ruddy dr", "Ruddy Turnstone Dr."));
+}
+
+TEST(SearchMatch, CompassPointAbbreviations) {
+  using fv::app::TextMatchQuality;
+  EXPECT_EQ(2, TextMatchQuality("peachtree st nw", "Peachtree Street Northwest"));
+  EXPECT_EQ(2, TextMatchQuality("peachtree street northwest", "Peachtree St NW"));
+  const char* pairs[][2] = {
+      {"n", "north"},      {"s", "south"},      {"e", "east"},
+      {"w", "west"},       {"ne", "northeast"}, {"nw", "northwest"},
+      {"se", "southeast"}, {"sw", "southwest"},
+  };
+  for (const auto& p : pairs) {
+    const std::string abbr = std::string(p[0]) + " Main";
+    const std::string full = std::string(p[1]) + " Main";
+    EXPECT_EQ(2, TextMatchQuality(abbr, full)) << abbr << " / " << full;
+    EXPECT_EQ(2, TextMatchQuality(full, abbr)) << full << " / " << abbr;
+  }
+  EXPECT_EQ(-1, TextMatchQuality("nw main", "Northeast Main"));
+}
+
+TEST(SearchMatch, OrdinalAbbreviations) {
+  using fv::app::TextMatchQuality;
+  EXPECT_EQ(2, TextMatchQuality("1st st", "First Street"));
+  EXPECT_EQ(2, TextMatchQuality("first street", "1st St"));
+  const char* pairs[][2] = {
+      {"1st", "first"},   {"2nd", "second"}, {"3rd", "third"},
+      {"4th", "fourth"},  {"5th", "fifth"},  {"6th", "sixth"},
+      {"7th", "seventh"}, {"8th", "eighth"}, {"9th", "ninth"},
+      {"10th", "tenth"},
+  };
+  for (const auto& p : pairs) {
+    const std::string abbr = std::string(p[0]) + " Avenue";
+    const std::string full = std::string(p[1]) + " Avenue";
+    EXPECT_EQ(2, TextMatchQuality(abbr, full)) << abbr << " / " << full;
+    EXPECT_EQ(2, TextMatchQuality(full, abbr)) << full << " / " << abbr;
+  }
+  EXPECT_EQ(-1, TextMatchQuality("2nd avenue", "First Avenue"));
+}
+
+TEST(SearchMatch, StMeansStreetOrSaint) {
+  using fv::app::TextMatchQuality;
+  // "St" is both; every spelling still finds each name.
+  EXPECT_EQ(1, TextMatchQuality("st hel", "St Helena Sound"));
+  EXPECT_EQ(2, TextMatchQuality("saint helena", "St Helena Sound"));
+  EXPECT_EQ(2, TextMatchQuality("saint helena", "St. Helena Sound"));
+  EXPECT_EQ(2, TextMatchQuality("st helena", "Saint Helena Sound"));
+  EXPECT_EQ(2, TextMatchQuality("king street", "King St"));
+  EXPECT_EQ(2, TextMatchQuality("st king", "King Street"));
+  EXPECT_EQ(-1, TextMatchQuality("king street", "King Road"));
+}
+
+TEST(SearchMatch, AbbreviationMatchIsNeverExact) {
+  using fv::app::TextMatchQuality;
+  // Levels 0 and 1 compare literal text; the literal spelling outranks it.
+  EXPECT_EQ(0, TextMatchQuality("ruddy turnstone drive", "Ruddy Turnstone Drive"));
+  EXPECT_EQ(0, TextMatchQuality("oak road", "Oak Road"));
+  EXPECT_EQ(2, TextMatchQuality("oak rd", "Oak Road"));
+  EXPECT_EQ(2, TextMatchQuality("1st street", "First Street"));
+}
+
 TEST(SearchMatch, NonAsciiComparesExactly) {
   using fv::app::TextMatchQuality;
   // The stated limit: ASCII folding only, because the alternative is ICU and
@@ -603,6 +702,63 @@ TEST(SearchSessionTest, TheProviderNeedNotStampItself) {
   const std::vector<SearchResult> r = SearchSession(mgr).Search({});
   ASSERT_EQ(1u, r.size());
   EXPECT_EQ(o.get(), r[0].overlay);
+}
+
+// ---------------------------------------------------------------------------
+// House-number fallback
+// ---------------------------------------------------------------------------
+
+TEST(SearchHouseNumber, SplitsOnlyALeadingNumberWithAWordAfterIt) {
+  using fv::app::SplitLeadingHouseNumber;
+  std::string rest;
+  EXPECT_TRUE(SplitLeadingHouseNumber("321 Ruddy Turnstone", &rest));
+  EXPECT_EQ("Ruddy Turnstone", rest);
+  EXPECT_TRUE(SplitLeadingHouseNumber("  321B  ruddy", &rest));
+  EXPECT_EQ("ruddy", rest);
+  EXPECT_TRUE(SplitLeadingHouseNumber("321-b ruddy", &rest));
+  EXPECT_EQ("ruddy", rest);
+  EXPECT_TRUE(SplitLeadingHouseNumber("321, ruddy", &rest));
+  EXPECT_EQ("ruddy", rest);
+
+  rest = "untouched";
+  EXPECT_FALSE(SplitLeadingHouseNumber("321", &rest));
+  EXPECT_FALSE(SplitLeadingHouseNumber("321 ", &rest));
+  EXPECT_FALSE(SplitLeadingHouseNumber("1st street", &rest));
+  EXPECT_FALSE(SplitLeadingHouseNumber("321BC ruddy", &rest));
+  EXPECT_FALSE(SplitLeadingHouseNumber("321- ruddy", &rest));
+  EXPECT_FALSE(SplitLeadingHouseNumber("ruddy 321", &rest));
+  EXPECT_FALSE(SplitLeadingHouseNumber("", &rest));
+  EXPECT_EQ("untouched", rest);
+}
+
+TEST(SearchHouseNumber, DropsTheNumberOnlyWhenNothingMatchesAsTyped) {
+  auto o = std::make_shared<Findable>("Roads");
+  o->items = {{"Ruddy Turnstone", {32.60, -80.10}},
+              {"Boardwalk 12", {32.61, -80.11}},
+              {"12 Oaks Lane", {32.62, -80.12}}};
+  OverlayManager mgr;
+  ASSERT_TRUE(mgr.Add(o).ok());
+  const SearchSession session(mgr);
+
+  SearchQuery q;
+  q.house_number_fallback = true;
+  q.text = "321 ruddy turnstone";
+  std::vector<SearchResult> r = session.Search(q);
+  ASSERT_EQ(1u, r.size());
+  EXPECT_EQ("Ruddy Turnstone", r[0].title);
+  EXPECT_TRUE(r[0].house_number_dropped);
+
+  // A name that contains the number wins as typed, and is not flagged.
+  q.text = "12 oaks";
+  r = session.Search(q);
+  ASSERT_EQ(1u, r.size());
+  EXPECT_EQ("12 Oaks Lane", r[0].title);
+  EXPECT_FALSE(r[0].house_number_dropped);
+
+  // Off by default.
+  q.house_number_fallback = false;
+  q.text = "321 ruddy turnstone";
+  EXPECT_TRUE(session.Search(q).empty());
 }
 
 }  // namespace

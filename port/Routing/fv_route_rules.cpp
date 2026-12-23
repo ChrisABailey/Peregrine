@@ -11,6 +11,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <limits>
+#include <set>
 #include <sstream>
 
 #include <nlohmann/json.hpp>
@@ -22,7 +23,7 @@ namespace {
 using Json = nlohmann::json;
 
 // The compiled-in default. Substance-identical to
-// port/Routing/rules/route-weights.json; that file is this text written out
+// port/Routing/rules/bike-weights-beach.json; that file is this text written out
 // where a user can edit it, and is expected to drift from it as it is tuned.
 //
 // O5e added `"ferry": 1.0` to the two profiles that exclude what they do not
@@ -823,6 +824,96 @@ bool ProfileSetting(const RouteProfile& profile, const std::string& id, double* 
   if (slot == nullptr) return false;
   *value = *slot;
   return true;
+}
+
+namespace {
+
+/// Sets setting `id` to `value` in one profile's JSON object, spelled as the
+/// rule file spells it: kClassExcluded as "exclude", a grouped id
+/// ("classes.tertiary") as a key inside its group's object.
+void WriteSetting(Json* profile, const std::string& id, double value) {
+  const Json v = value == kClassExcluded ? Json("exclude") : Json(value);
+  const size_t dot = id.find('.');
+  if (dot == std::string::npos) {
+    (*profile)[id] = v;
+    return;
+  }
+  Json& group = (*profile)[id.substr(0, dot)];
+  if (!group.is_object()) group = Json::object();
+  group[id.substr(dot + 1)] = v;
+}
+
+/// `name` and the profiles it extends, nearest first, as the document names them.
+std::vector<std::string> ExtendsChain(const Json& profiles, const std::string& name) {
+  std::vector<std::string> chain;
+  std::string at = name;
+  while (profiles.contains(at) &&
+         std::find(chain.begin(), chain.end(), at) == chain.end()) {
+    chain.push_back(at);
+    const Json& obj = profiles[at];
+    if (!obj.is_object() || !obj.contains("extends") || !obj["extends"].is_string()) break;
+    at = obj["extends"].get<std::string>();
+  }
+  return chain;
+}
+
+}  // namespace
+
+Status WriteAdjustedRules(const std::string& rules_json,
+                          const std::map<std::string, ProfileOverrides>& adjustments,
+                          std::string* out) {
+  if (adjustments.empty()) {
+    *out = rules_json;
+    return Status::Ok();
+  }
+  std::shared_ptr<const RouteRules> shipped;
+  Status st = RouteRules::Parse(rules_json, "<rules>", &shipped);
+  if (!st.ok()) return st;
+
+  // What every profile must read back as.
+  std::map<std::string, RouteProfile> expected;
+  for (const std::string& name : shipped->names()) expected[name] = *shipped->Find(name);
+  for (const auto& [name, overrides] : adjustments) {
+    const auto it = expected.find(name);
+    if (it == expected.end())
+      return Status::Error(kNotFound, "the rules have no profile '" + name + "'");
+    st = ApplyOverrides(*shipped->Find(name), overrides, &it->second);
+    if (!st.ok()) return Status::Error(st.code, "profile '" + name + "': " + st.message);
+  }
+
+  Json root = Json::parse(rules_json, nullptr, /*allow_exceptions=*/false, /*ignore_comments=*/true);
+  Json& profiles = root["profiles"];
+  std::set<std::string> touched;
+  for (auto it = profiles.begin(); it != profiles.end(); ++it) {
+    // A profile inherits whatever its bases are adjusted on; writing its own
+    // value for those settings keeps it as shipped unless it is adjusted itself.
+    for (const std::string& link : ExtendsChain(profiles, it.key())) {
+      const auto adj = adjustments.find(link);
+      if (adj == adjustments.end()) continue;
+      for (const auto& [id, unused] : adj->second) {
+        double v = 0.0;
+        ProfileSetting(expected.at(it.key()), id, &v);
+        WriteSetting(&it.value(), id, v);
+        touched.insert(id);
+      }
+    }
+  }
+  std::string text = root.dump(2) + "\n";
+
+  std::shared_ptr<const RouteRules> reread;
+  st = RouteRules::Parse(text, "<adjusted rules>", &reread);
+  if (!st.ok()) return Status::Error(kInternal, "adjusted rules do not parse: " + st.message);
+  for (const auto& [name, want] : expected) {
+    const RouteProfile* got = reread->Find(name);
+    if (got == nullptr) return Status::Error(kInternal, "adjusted rules lost profile '" + name + "'");
+    for (const std::string& id : touched) {
+      double a = 0.0, b = 0.0;
+      if (!ProfileSetting(*got, id, &a) || !ProfileSetting(want, id, &b) || a != b)
+        return Status::Error(kInternal, "adjusted rules give '" + name + "' the wrong " + id);
+    }
+  }
+  *out = std::move(text);
+  return Status::Ok();
 }
 
 }  // namespace routing

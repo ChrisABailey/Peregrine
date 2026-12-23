@@ -26,6 +26,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+@interface PPPointField ()
+
+- (instancetype)initWithPointField:(const fv::PointField &)field;
+- (fv::PointField)pointField;
+
+@end
+
 @interface PPMapPoint ()
 
 /// One row, converted once.

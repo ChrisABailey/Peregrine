@@ -95,8 +95,8 @@ int main(int argc, char** argv) {
   Check(source->Open(pack_path("pippin.mbtiles", "kiawah.mbtiles")).ok(),
         "kiawah.mbtiles opens");
   auto style = std::make_shared<fv::OsmStyleEngine>();
-  Check(style->LoadFile(pack_path("osm.style", "peregrine-osm.json")).ok(),
-        "peregrine-osm.json loads");
+  Check(style->LoadFile(pack_path("osm.style", "osm-bike-style.json")).ok(),
+        "osm-bike-style.json loads");
 
   fv::routing::RoadGraph graph;
   Check(fv::routing::RoadGraph::Load(pack_path("routing.graph", "kiawah.fvroad"),
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
   // is polled on the mac and read once here, which is all a read-only bundle
   // can ever give it.
   fv::routing::RouteRulesFile rules(pack_path("routing.rules",
-                                              "route-weights.json"));
+                                              "bike-weights-beach.json"));
   for (const char* profile : {"foot", "bicycle"}) {
     fv::routing::RouteOptions options;
     const fv::Status ps =

@@ -71,7 +71,12 @@ class FeatureFormModel {
   /// True once a control's text differs from what was loaded.
   bool dirty() const;
 
-  /// kInvalidArg for a control past the end or a read-only one.
+  /// True for a form over a read-only layer: values are shown and never changed.
+  bool view_only() const { return view_only_; }
+  /// Makes the form view-only; SetText, SetEndText and Apply are then refused.
+  void SetViewOnly(bool view_only) { view_only_ = view_only; }
+
+  /// kInvalidArg for a control past the end or a read-only one; kUnsupported when view-only.
   Status SetText(size_t control, std::string text);
   Status SetEndText(size_t control, std::string text);
 
@@ -101,6 +106,7 @@ class FeatureFormModel {
   Feature feature_;
   std::vector<FormField> fields_;
   std::vector<FormField> loaded_;
+  bool view_only_ = false;
 };
 
 }  // namespace desk

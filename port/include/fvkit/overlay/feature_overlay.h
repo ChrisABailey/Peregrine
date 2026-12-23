@@ -81,8 +81,8 @@ class FeatureOverlay : public Overlay,
 
   app::Persistence* AsPersistence() override { return this; }
   app::SearchProvider* AsSearch() override { return this; }
-  /// Null for a layer from a feature source, which cannot be edited.
-  app::EditTarget* AsEditTarget() override { return from_source_ ? nullptr : this; }
+  /// Null for a layer from a feature source or one set read-only, which cannot be edited.
+  app::EditTarget* AsEditTarget() override { return read_only() ? nullptr : this; }
   app::HostAware* AsHostAware() override { return this; }
   /// Takes the label font, display scale and the window's undo stack from
   /// the host; without one, edits keep their own history.
@@ -96,6 +96,8 @@ class FeatureOverlay : public Overlay,
   /// Draws the features whose envelope meets the view at `opacity()`, then,
   /// while edited, the editing handles at full opacity.
   Status OnDraw(const MapProjection& proj, ICanvas& canvas) override;
+  /// The draw itself; `OnDraw` wraps it to keep the hit-test state through an inset draw.
+  Status DrawView(const MapProjection& proj, ICanvas& canvas);
 
   /// The geometry editor; it takes the input SPI below.
   FeatureEditSession& edit() { return *edit_; }
@@ -108,10 +110,11 @@ class FeatureOverlay : public Overlay,
   bool CanRedo() const override { return edit_->CanRedo(); }
   void Redo() override { edit_->Redo(); }
 
-  bool OnMouseDown(const MouseEvent& e) override { return edit_->OnMouseDown(e); }
-  bool OnMouseMove(const MouseEvent& e) override { return edit_->OnMouseMove(e); }
-  bool OnMouseUp(const MouseEvent& e) override { return edit_->OnMouseUp(e); }
-  bool OnKeyDown(const KeyEvent& e) override { return edit_->OnKeyDown(e); }
+  /// A read-only layer takes no editing input.
+  bool OnMouseDown(const MouseEvent& e) override { return !read_only_layer_ && edit_->OnMouseDown(e); }
+  bool OnMouseMove(const MouseEvent& e) override { return !read_only_layer_ && edit_->OnMouseMove(e); }
+  bool OnMouseUp(const MouseEvent& e) override { return !read_only_layer_ && edit_->OnMouseUp(e); }
+  bool OnKeyDown(const KeyEvent& e) override { return !read_only_layer_ && edit_->OnKeyDown(e); }
 
   /// Every vertex drawn within `tolerance_px`, nearest first, except those
   /// the edit session is dragging.
@@ -157,6 +160,14 @@ class FeatureOverlay : public Overlay,
   web::RemoteFeatureLayer* remote_layer() const;
   /// The hint edits of a feature-source layer are refused with.
   static const char kReadOnlySourceHint[];
+  /// The hint edits of a layer set read-only are refused with.
+  static const char kReadOnlyLayerHint[];
+  /// Marks a file layer read-only, as a pack's feature layers are: no edit
+  /// target, no editing input, `is_read_only()` set so a save asks for a new
+  /// file. Attributes stay readable. Kept across reopening the file.
+  void SetReadOnly(bool read_only);
+  /// True for a layer set read-only and for one from a feature source.
+  bool read_only() const { return read_only_layer_ || from_source_; }
   /// The identifiers of the other tables of the GeoPackage at `spec` that a
   /// format-0 save to its plain path would replace, when it holds two or more.
   /// Empty for a spec naming a table, one table, a missing file, GeoJSON, and
@@ -326,6 +337,7 @@ class FeatureOverlay : public Overlay,
   bool have_proj_ = false;
   std::unique_ptr<FeatureEditSession> edit_;
   bool from_source_ = false;
+  bool read_only_layer_ = false;  ///< `SetReadOnly`
   std::string source_style_json_;
   /// Carries a remote layer's change callback to the host, which may come and go.
   struct RedrawRelay;

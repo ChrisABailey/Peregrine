@@ -1,6 +1,6 @@
-// route-weights-city.json — City Rules: routing costs for a US city street grid.
+// bike-weights-city.json — City Rules: routing costs for a US city street grid.
 //
-// Same schema as route-weights.json, whose header documents every key. The
+// Same schema as bike-weights-beach.json, whose header documents every key. The
 // profile names are the same ("bicycle", "foot", "car") so an app that offers
 // Walk and Cycle picks these up when its routing.rules names this file.
 //
@@ -58,11 +58,12 @@
         "trunk_link": 8.0,
         "footway": 1.2,         // already slow through class_kph
         "pedestrian": 1.2,
-        "ferry": 1.0
-        // Motorway and steps are absent: not usable by bike.
+        "ferry": 1.0,
+        "steps": 8.0            // carrying the bike: Last resort, taken only for a real saving
+        // Motorway is absent: not usable by bike.
       },
-      // Sidewalks and plazas are walked, not ridden.
-      "class_kph": { "footway": 5.0, "pedestrian": 6.0 },
+      // Sidewalks and plazas are walked, not ridden; steps are carried.
+      "class_kph": { "footway": 5.0, "pedestrian": 6.0, "steps": 2.0 },
       // A secondary road with a painted lane costs about what a tertiary one
       // does without; a track takes the road most of the way to a trail.
       "bike_lane_factor": { "shared_lane": 0.9, "lane": 0.6, "track": 0.45 },

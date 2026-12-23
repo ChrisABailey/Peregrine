@@ -26,7 +26,7 @@ namespace {
 
 const char kSchema[] =
     "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);"
-    "INSERT OR IGNORE INTO meta VALUES('schema_version','2');"
+    "INSERT OR IGNORE INTO meta VALUES('schema_version','3');"
     "CREATE TABLE IF NOT EXISTS data_sources("
     "  id INTEGER PRIMARY KEY, path TEXT NOT NULL, format TEXT NOT NULL,"
     "  priority INTEGER DEFAULT 0, UNIQUE(path, format));"
@@ -41,7 +41,7 @@ const char kSchema[] =
     "  id INTEGER PRIMARY KEY, data_source_id INTEGER NOT NULL,"
     "  series_id INTEGER NOT NULL, path TEXT NOT NULL,"
     "  ll_lat REAL, ll_lon REAL, ur_lat REAL, ur_lon REAL,"
-    "  size_bytes INTEGER);"
+    "  size_bytes INTEGER, source_path TEXT, tile_status TEXT);"
     "CREATE INDEX IF NOT EXISTS coverage_source ON coverage(data_source_id);"
     "CREATE VIRTUAL TABLE IF NOT EXISTS coverage_rtree"
     "  USING rtree(id, min_lon, max_lon, min_lat, max_lat);";
@@ -99,7 +99,8 @@ Status Catalog::Open(const std::string& db_path) {
   // than converted: schema 1 keyed a series on (format, series_key) alone and
   // the rows it produced cannot be split apart after the fact -- the frames'
   // own scales were never stored. Data sources survive; their coverage does
-  // not, and NeedsRescan() tells the caller to run Scan() again.
+  // not, and NeedsRescan() tells the caller to run Scan() again. Schema 3
+  // added two coverage columns and is rebuilt the same way.
   int version = 0;
   {
     detail::SqliteStmt q;
@@ -109,7 +110,7 @@ Status Catalog::Open(const std::string& db_path) {
     // error, so a failed prepare here is not reported.
     if (qs.ok() && q.Step(&qs)) version = atoi(q.ColText(0).c_str());
   }
-  if (version > 0 && version < 2) {
+  if (version > 0 && version < 3) {
     s = db_.Exec(
         "DROP TABLE IF EXISTS coverage_rtree;"
         "DROP TABLE IF EXISTS coverage;"
@@ -121,7 +122,7 @@ Status Catalog::Open(const std::string& db_path) {
   s = db_.Exec(kSchema);
   if (!s.ok()) return s;
   if (needs_rescan_)
-    s = db_.Exec("UPDATE meta SET value='2' WHERE key='schema_version'");
+    s = db_.Exec("UPDATE meta SET value='3' WHERE key='schema_version'");
   return s;
 }
 
@@ -191,7 +192,8 @@ Status Catalog::InsertCoverage(int64_t data_source_id, int64_t series_id,
   Status s = ins.Prepare(
       db_,
       "INSERT INTO coverage(data_source_id, series_id, path, ll_lat, ll_lon, "
-      "ur_lat, ur_lon, size_bytes) VALUES(?,?,?,?,?,?,?,?)");
+      "ur_lat, ur_lon, size_bytes, source_path, tile_status) "
+      "VALUES(?,?,?,?,?,?,?,?,?,?)");
   if (!s.ok()) return s;
   ins.BindInt64(1, data_source_id);
   ins.BindInt64(2, series_id);
@@ -201,6 +203,8 @@ Status Catalog::InsertCoverage(int64_t data_source_id, int64_t series_id,
   ins.BindDouble(6, f.bounds.ur.lat);
   ins.BindDouble(7, f.bounds.ur.lon);
   ins.BindInt64(8, f.size_bytes);
+  ins.BindText(9, f.source_path);
+  ins.BindText(10, f.tile_status);
   ins.Step(&s);
   if (!s.ok()) return s;
   int64_t cov_id = db_.LastInsertRowId();
@@ -316,6 +320,7 @@ Status Catalog::Scan(int64_t data_source_id, int* frames_added,
     if (s.ok()) ++added;
   }
 
+  if (s.ok()) s = PruneEmptySeries();
   if (!s.ok()) {
     db_.Exec("ROLLBACK");
     return s;
@@ -323,6 +328,10 @@ Status Catalog::Scan(int64_t data_source_id, int* frames_added,
   s = db_.Exec("COMMIT");
   if (s.ok() && frames_added != nullptr) *frames_added = added;
   return s;
+}
+
+Status Catalog::PruneEmptySeries() {
+  return db_.Exec("DELETE FROM map_series WHERE id NOT IN (SELECT DISTINCT series_id FROM coverage)");
 }
 
 Status Catalog::Series(std::vector<SeriesRow>* out) const {
@@ -408,7 +417,8 @@ Status Catalog::SelectByGeoRect(const GeoRect& rect,
   detail::SqliteStmt row;
   s = row.Prepare(db_,
                   "SELECT c.id, c.series_id, m.series_key, c.path, c.ll_lat, "
-                  "c.ll_lon, c.ur_lat, c.ur_lon, c.size_bytes, m.format "
+                  "c.ll_lon, c.ur_lat, c.ur_lon, c.size_bytes, m.format, "
+                  "c.source_path, c.tile_status "
                   "FROM coverage c "
                   "JOIN map_series m ON m.id=c.series_id WHERE c.id=?");
   if (!s.ok()) return s;
@@ -429,6 +439,8 @@ Status Catalog::SelectByGeoRect(const GeoRect& rect,
                        {row.ColDouble(6), row.ColDouble(7)}};
     r.size_bytes = row.ColInt64(8);
     r.format = row.ColText(9);
+    r.source_path = row.ColText(10);
+    r.tile_status = row.ColText(11);
     out->push_back(std::move(r));
   }
   return Status::Ok();
@@ -511,6 +523,7 @@ Status Catalog::RemoveDataSource(int64_t data_source_id) {
       del_src.Step(&s);
     }
   }
+  if (s.ok()) s = PruneEmptySeries();
   if (!s.ok()) {
     db_.Exec("ROLLBACK");
     return s;

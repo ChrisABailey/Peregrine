@@ -1897,8 +1897,8 @@ the failure mode a phone reports as a blank map at 3 pm on a bike.
 | `kiawah.mbtiles` (1.9 MB, 119 tiles, z0–z14) | `port/tools/mbtiles_cut.py`, a bbox cut of `testdata/OSM/mbtiles/us-south.mbtiles` |
 | `kiawah.fvroad` (418 KB) | `fvgraph build --beach` over `kiawah-260906.osm.pbf` (a Kiawah cut of the us-south extract), **honouring access**; the beach arcs are excluded unless a route asks for them |
 | `style.json` + `symbols/osm-liberty-topo.{png,json}` | `port/Osm/styles/`, CyclOSM and the sheet its `sprite` names |
-| `peregrine-osm.json` | `port/Osm/styles/`, the port's own plainer look |
-| `route-weights.json` | `port/Routing/rules/`, where `foot` and `bicycle` come from |
+| `osm-bike-style.json` | `port/Osm/styles/`, the bike style; Atlanta's look |
+| `bike-weights-beach.json` | `port/Routing/rules/`, where `foot` and `bicycle` come from |
 | `kiawah_cycle.gpx` (407 KB) | `testdata/`, the real 28-minute ride P4's demo feed replays — **development packs only**, see `--release` |
 | `kiawah.fvpoints` (24 KB) | **written by `stage_data.py` itself** — see below |
 | `fonts/DejaVuSans.ttf` + `LICENSE_DEJAVU` | copied from a matplotlib install by `stage_data.py` |
@@ -1933,7 +1933,7 @@ Four things to know about the pack:
   derived sprite base will not open is deliberately *not* an error in `OsmStyleEngine` (a style
   published without its sheet still draws, just iconless), so `stage_data.py` reads the staged
   style's own `sprite` and checks the pair itself. The `glyphs` key is a `{{ }}` template and is
-  ignored: labels come from `pippin.font`. `peregrine-osm.json` is staged too — the plainer
+  ignored: labels come from `pippin.font`. `osm-bike-style.json` is staged too — Atlanta's
   look, and the name `PPMap` falls back to if `osm.style` ever goes missing.
 * **The mbtiles cut is byte-exact.** Tiles are copied whole, so a frame drawn from the cut is
   pixel-identical to the same frame drawn from `us-south` — pinned on the mac by
@@ -1960,7 +1960,7 @@ region's copied rows from `Data/` but never a `.fvpoints` seed, which may be han
 The two sources, from the repository root (about 30 s in all):
 
 ```sh
-osmium extract -b -84.61,33.67,-84.25,33.97 testdata/OSM/us-south-260728.osm.pbf -o testdata/OSM/atlanta.osm.pbf --overwrite
+osmium extract --set-bounds -b -84.61,33.67,-84.25,33.97 testdata/OSM/us-south-260728.osm.pbf -o testdata/OSM/atlanta.osm.pbf --overwrite
 ```
 
 ```sh

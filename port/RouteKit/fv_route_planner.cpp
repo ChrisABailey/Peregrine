@@ -148,10 +148,36 @@ double MetersUntilNear(const std::vector<std::vector<GeoPoint>>& path,
 
 }  // namespace
 
+std::vector<std::vector<GeoPoint>> SpliceLegs(const std::vector<std::vector<GeoPoint>>& base,
+                                              size_t first,
+                                              std::vector<std::vector<GeoPoint>> legs) {
+  std::vector<std::vector<GeoPoint>> out(base.begin(),
+                                         base.begin() + static_cast<long>(std::min(first, base.size())));
+  for (std::vector<GeoPoint>& leg : legs) out.push_back(std::move(leg));
+  if (out.size() < base.size()) out.insert(out.end(), base.begin() + static_cast<long>(out.size()), base.end());
+  return out;
+}
+
 RoutePlanner::RoutePlanner(std::string graph_path, std::string rules_path)
     : graph_path_(std::move(graph_path)), rules_path_(std::move(rules_path)) {}
 
+bool RoutePlanner::graph_loaded() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  return graph_ != nullptr;
+}
+
+std::shared_ptr<const routing::RoadGraph> RoutePlanner::graph() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  return graph_;
+}
+
+void RoutePlanner::SetAdjustments(std::map<std::string, routing::LegendStopChoices> per_profile) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  adjustments_ = std::move(per_profile);
+}
+
 void RoutePlanner::SetGraphPath(std::string path) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (path == graph_path_) return;
   graph_path_ = std::move(path);
   router_.reset();
@@ -159,12 +185,14 @@ void RoutePlanner::SetGraphPath(std::string path) {
 }
 
 void RoutePlanner::SetRulesPath(std::string path) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (path == rules_path_) return;
   rules_path_ = std::move(path);
   rules_.reset();
 }
 
 Status RoutePlanner::EnsureGraph() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (router_) return Status::Ok();
   if (graph_path_.empty()) {
     return Status::Error(kInvalidArg, "no road graph configured");
@@ -178,6 +206,7 @@ Status RoutePlanner::EnsureGraph() const {
 }
 
 std::string RoutePlanner::rules_error() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (rules_path_.empty()) return std::string();
   if (!rules_) rules_.reset(new routing::RouteRulesFile(rules_path_));
   rules_->rules();  // poll, so the error reflects the file as it is now
@@ -185,12 +214,14 @@ std::string RoutePlanner::rules_error() const {
 }
 
 std::vector<std::string> RoutePlanner::profile_names() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (rules_path_.empty()) return routing::RouteRules::Builtin()->names();
   if (!rules_) rules_.reset(new routing::RouteRulesFile(rules_path_));
   return rules_->rules()->names();
 }
 
 std::shared_ptr<const routing::RouteRules> RoutePlanner::rules() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (rules_path_.empty()) return routing::RouteRules::Builtin();
   if (!rules_) rules_.reset(new routing::RouteRulesFile(rules_path_));
   return rules_->rules();
@@ -198,6 +229,7 @@ std::shared_ptr<const routing::RouteRules> RoutePlanner::rules() const {
 
 Status RoutePlanner::BuildOptions(const RoutePlanOptions& in,
                                   routing::RouteOptions* out) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   out->snap_meters = in.snap_meters;
   out->cycle_only = in.cycle_only;
   out->driving = !in.cycle_only;
@@ -217,9 +249,16 @@ Status RoutePlanner::BuildOptions(const RoutePlanOptions& in,
     // options, so the query's own avoidances have to be applied AFTER it.
     Status s = routing::SelectProfile(rules, in.profile, out);
     if (!s.ok()) return s;
-    if (!in.overrides.empty()) {
+    routing::ProfileOverrides overrides = in.overrides;
+    if (overrides.empty()) {
+      const auto it = adjustments_.find(in.profile);
+      // Rejected stops leave `overrides` empty: the shipped profile, not a partial one.
+      if (it != adjustments_.end() && !it->second.empty())
+        (void)routing::OverridesFromStops(*out->profile, it->second, &overrides);
+    }
+    if (!overrides.empty()) {
       auto adjusted = std::make_shared<routing::RouteProfile>();
-      s = routing::ApplyOverrides(*out->profile, in.overrides, adjusted.get());
+      s = routing::ApplyOverrides(*out->profile, overrides, adjusted.get());
       if (!s.ok()) return s;
       routing::ApplyProfile(std::move(adjusted), out);
     }
@@ -243,6 +282,7 @@ DetourPlan RoutePlanner::PlanDetour(const DetourRequest& request,
                                     const std::vector<GeoPoint>& waypoints,
                                     const RoutePlan& route,
                                     const RoutePlanOptions& options) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   DetourPlan out;
   if (waypoints.size() < 2 || route.legs.empty()) return out;
 
@@ -355,6 +395,7 @@ RoutePlan RoutePlanner::PlanPerPair(const std::vector<GeoPoint>& stops,
 
 RoutePlan RoutePlanner::Plan(const std::vector<GeoPoint>& stops,
                              const RoutePlanOptions& in) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   RoutePlan plan = PlanOnce(stops, in);
   if (!in.tide.enabled || plan.beach.empty()) return plan;
 
@@ -384,10 +425,26 @@ RoutePlan RoutePlanner::Plan(const std::vector<GeoPoint>& stops,
   return plan;
 }
 
+RoutePlan RoutePlanner::PlanLegsAround(const std::vector<GeoPoint>& stops, size_t index,
+                                       const RoutePlanOptions& options) const {
+  if (index >= stops.size() || stops.size() < 2) {
+    RoutePlan plan;
+    plan.status = "no such waypoint";
+    plan.error = Status::Error(kInvalidArg, plan.status);
+    return plan;
+  }
+  const size_t first = index > 0 ? index - 1 : 0;
+  const size_t last = std::min(index + 1, stops.size() - 1);
+  return Plan(std::vector<GeoPoint>(stops.begin() + static_cast<long>(first),
+                                    stops.begin() + static_cast<long>(last) + 1),
+              options);
+}
+
 RoutePlan RoutePlanner::PlanOnce(const std::vector<GeoPoint>& stops,
                                  const RoutePlanOptions& in) const {
   RoutePlan plan;
   plan.is_bicycle = IsBicycleRequest(in.profile, in.cycle_only);
+  plan.profile = in.profile;
 
   if (stops.size() < 2) {
     plan.status = "a route needs two waypoints";
@@ -481,6 +538,7 @@ RoutePlan RoutePlanner::PlanOnce(const std::vector<GeoPoint>& stops,
   RoutePlan pairs = PlanPerPair(stops, options);
   pairs.is_bicycle = plan.is_bicycle;
   pairs.is_foot = plan.is_foot;
+  pairs.profile = plan.profile;
   if (have_through) pairs.unreachable_leg = through.unreachable_leg;
   if (pairs.legs.empty()) {
     // PlanPerPair only comes back empty on a request-level failure, and it has

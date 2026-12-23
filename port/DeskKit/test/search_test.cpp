@@ -181,6 +181,26 @@ TEST(DeskSearch, OverlaysAreNamedBySourceAndGrouped) {
   EXPECT_EQ(fv::desk::SearchStatusLine(rows, search.notes(), in.text, true), "1 result");
 }
 
+TEST(DeskSearch, ALeadingHouseNumberIsDroppedWhenNothingMatches) {
+  fv::OverlayManager stack;
+  ASSERT_TRUE(stack.Add(std::make_shared<FakePlaces>("My Points", "Ruddy Turnstone", kKiawah)).ok());
+  DeskSearch search;
+  DeskSearchInput in;
+  in.text = "321 Ruddy Turnstone";
+  in.overlays = &stack;
+  const std::vector<DeskSearchRow> rows = search.Search(in);
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_TRUE(rows[0].house_number_dropped);
+  EXPECT_TRUE(search.notes().house_number_dropped);
+  EXPECT_EQ(fv::desk::SearchStatusLine(rows, search.notes(), in.text, true),
+            std::string("1 result \xC2\xB7 ") + fv::app::kHouseNumberDroppedNote);
+
+  in.text = "321 Bufflehead";
+  EXPECT_TRUE(search.Search(in).empty());
+  EXPECT_FALSE(search.notes().house_number_dropped);
+  EXPECT_EQ(fv::desk::SearchStatusLine({}, search.notes(), in.text, true), "Nothing found");
+}
+
 TEST(DeskSearch, TheRoadNetworkIsSearchedWhole) {
   const std::string graph = TestData("OSM/kiawah.fvroad");
   if (graph.empty()) GTEST_SKIP() << "no testdata/OSM/kiawah.fvroad";

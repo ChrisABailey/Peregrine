@@ -53,6 +53,12 @@ std::vector<CoverageRow> ManagerHost::Coverage(const std::string& format, const 
   return out;
 }
 
+std::vector<SeriesRow> ManagerHost::Series() {
+  std::vector<SeriesRow> out;
+  if (catalog_ && !catalog_->Series(&out).ok()) out.clear();
+  return out;
+}
+
 std::vector<SnapToItem> ManagerHost::SnapCandidates(const MapProjection& proj, PixelPoint p,
                                                     double tolerance_px) {
   return app::SnapCandidates(manager_, proj, p, tolerance_px);

@@ -6,6 +6,7 @@
 import AppKit
 import CxxStdlib
 import PeregrineCore
+import UniformTypeIdentifiers
 
 /// One map window: the map widget over a status bar (feedback from the map and
 /// overlays on the left, scale and series in the centre, position and terrain
@@ -24,12 +25,19 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private let elevationLabel = MapWindowController.label(monospaced: true)
     private var toolbar: CommandToolbar!
     private var jobSheet: JobSheet?
+    /// An OSM tile build's progress in the status bar; the window stays usable.
+    private let jobRow = NSStackView()
+    private let jobBar = NSProgressIndicator()
+    private let jobLabel = MapWindowController.label()
     /// Open options windows, by HostOptionsKind.
     private var optionsWindows: [Int32: OptionsWindowController] = [:]
     private var dataSourcesWindow: DataSourcesWindowController?
     private var overlayManagerWindow: OverlayManagerWindowController?
+    private var packBuilderWindow: PackBuilderWindowController?
+    private var appearanceObservation: NSKeyValueObservation?
     private var profileWindow: ProfileWindowController?
     private var ownshipWindow: OwnshipWindowController?
+    private var routeKeyWindow: RouteKeyWindowController?
     private var layersPanel: LayersPanelController?
     private static let layersShownKey = "layers_panel.shown"
     private var findWindow: FindWindowController?
@@ -68,6 +76,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if !toolsError.isEmpty {
             FileHandle.standardError.write(Data("Peregrine: \(toolsError)\n".utf8))
         }
+        // Tools ▸ Build Pippin Pack…: template, rules and font staged under Resources/pack-builder.
+        host.EnablePackBuilder(std.string(""))
+        // File ▸ Open Pippin Pack…; a pack session draws with the pack's dark style in Dark Mode.
+        host.EnablePackSession()
         canvas = MapCanvasView(host: host)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 750),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -76,9 +88,24 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         window.minSize = NSSize(width: 400, height: 300)
         window.tabbingMode = .disallowed
         super.init(window: window)
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial]) { [weak self] app, _ in
+            let dark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            DispatchQueue.main.async { self?.host.SetDarkAppearance(dark) }
+        }
 
         // Three equal thirds keep the scale centred whatever the sides hold.
-        let left = NSStackView(views: [feedbackLabel])
+        jobBar.isIndeterminate = false
+        jobBar.minValue = 0
+        jobBar.maxValue = 1
+        jobBar.controlSize = .small
+        jobBar.widthAnchor.constraint(equalToConstant: 80).isActive = true
+        let jobCancel = NSButton(title: "Cancel", target: self, action: #selector(cancelJob(_:)))
+        jobCancel.controlSize = .small
+        jobCancel.bezelStyle = .inline
+        for v in [jobBar, jobLabel, jobCancel] as [NSView] { jobRow.addArrangedSubview(v) }
+        jobRow.spacing = 6
+        jobRow.isHidden = true
+        let left = NSStackView(views: [feedbackLabel, jobRow])
         let centre = NSStackView()
         centre.addView(scaleLabel, in: .center)
         centre.addView(productLabel, in: .center)
@@ -212,6 +239,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let document = String(host.DocumentName())
         let title = document.isEmpty ? catalogTitle : document
         if window?.title != title { window?.title = title }
+        let pack = String(host.PackSessionName())
+        let subtitle = pack.isEmpty ? "" : "Pippin pack: \(pack)"
+        if window?.subtitle != subtitle { window?.subtitle = subtitle }
     }
 
     /// Reacts to what the host reports each display refresh: menus, the
@@ -231,10 +261,16 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         if t.sources_requested && host.TakeSourcesRequest() { showDataSources() }
         if t.overlay_manager_requested && host.TakeOverlayManagerRequest() { showOverlayManager() }
+        if t.pack_builder_requested && host.TakePackBuilderRequest() { showPackBuilder() }
+        if t.pack_builder_changed { packBuilderWindow?.reload() }
+        if t.open_pack_requested && host.TakeOpenPackRequest() { chooseAndOpenPack() }
         if t.profile_requested && host.TakeRouteProfileRequest() { showRouteProfile() }
         if t.profile_changed { profileWindow?.reload() }
         if t.ownship_requested && host.TakeOwnshipRequest() { showOwnship() }
         if t.ownship_changed { ownshipWindow?.reload() }
+        if t.route_key_requested && host.TakeRouteKeyRequest() { showRouteKey() }
+        if t.route_key_hide_requested && host.TakeRouteKeyHideRequest() { routeKeyWindow?.close() }
+        routeKeyWindow?.refresh()
         if t.layers_requested && host.TakeLayersRequest() { setLayersShown(true) }
         if t.layers_hide_requested && host.TakeLayersHideRequest() { setLayersShown(false) }
         if t.layers_changed, let panel = layersPanel, !panel.view.isHidden { panel.reload() }
@@ -318,6 +354,51 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         return controller
     }
 
+    /// Brings up Build Pippin Pack, reusing it when it is showing.
+    private func showPackBuilder() {
+        if let existing = packBuilderWindow {
+            existing.reload()
+            existing.showWindow(nil)
+            return
+        }
+        let controller = PackBuilderWindowController(host: host)
+        controller.onClose = { [weak self] in self?.packBuilderWindow = nil }
+        controller.onOpenPack = { [weak self] path in self?.openPack(path) }
+        packBuilderWindow = controller
+        controller.window?.center()
+        controller.showWindow(nil)
+    }
+
+    /// File ▸ Open Pippin Pack…: a pack folder, its pack.json or a .pippinpack.
+    private func chooseAndOpenPack() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.message = "Choose a Pippin pack: its folder, pack.json or a .pippinpack file."
+        panel.prompt = "Open Pack"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.json]
+        if let pack = UTType(filenameExtension: "pippinpack") { types.append(pack) }
+        panel.allowedContentTypes = types
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.openPack(url.path)
+        }
+    }
+
+    /// Opens `path` as a pack session, reporting a failure.
+    func openPack(_ path: String) {
+        let error = String(host.OpenPack(std.string(path)))
+        if !error.isEmpty {
+            present(error: "Could not open the pack", detail: error)
+        } else {
+            let skipped = String(host.PackSessionProblems())
+            if !skipped.isEmpty { present(error: "Some of the pack's layers were not opened", detail: skipped) }
+        }
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     /// Opens the Overlay Manager on the install confirmation for `path`, as a
     /// double-clicked .pgpkg does.
     func installPackage(path: String) {
@@ -350,6 +431,30 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         ownshipWindow = controller
         controller.window?.center()
         controller.showWindow(nil)
+    }
+
+    /// Brings up the Route Key window, reusing it when it is showing, and
+    /// tells the core so the toggle shows it checked.
+    private func showRouteKey() {
+        if let existing = routeKeyWindow {
+            existing.refresh()
+            existing.showWindow(nil)
+            return
+        }
+        let controller = RouteKeyWindowController(host: host)
+        controller.onClose = { [weak self] in
+            self?.routeKeyWindow = nil
+            self?.host.SetRouteKeyShown(false)
+        }
+        routeKeyWindow = controller
+        if let main = window, let panel = controller.window {
+            // Beside the map's top-right corner, clear of the toolbar.
+            let frame = main.frame
+            panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - panel.frame.width - 16,
+                                               y: frame.maxY - 80))
+        }
+        controller.showWindow(nil)
+        host.SetRouteKeyShown(true)
     }
 
     /// Brings up the Find dialog, reusing it when it is showing.
@@ -540,13 +645,24 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if host.AttributeTableOpen() { attributeTableWindow?.reload() } else { attributeTableWindow?.close() }
     }
 
-    /// Shows, advances or dismisses the progress sheet of a catalog build.
+    /// Shows, advances or dismisses the progress of a background job: a sheet
+    /// for a catalog build or import, the status bar for an OSM tile build.
     private func updateJob() {
         guard host.JobActive() else {
             jobSheet?.end()
             jobSheet = nil
+            jobRow.isHidden = true
             return
         }
+        if host.JobIsOsmTiles() {
+            jobSheet?.end()
+            jobSheet = nil
+            jobRow.isHidden = false
+            jobBar.doubleValue = host.JobFraction()
+            jobLabel.stringValue = String(host.JobText())
+            return
+        }
+        jobRow.isHidden = true
         if jobSheet == nil, let window {
             let sheet = JobSheet(title: "Building the map catalog") { [weak self] in
                 self?.host.CancelJob()
@@ -557,6 +673,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         jobSheet?.update(fraction: host.JobFraction(), text: String(host.JobText()))
     }
 
+    @objc private func cancelJob(_ sender: Any?) { host.CancelJob() }
+
     /// Moves the camera; `scale` defaults to the current one.
     func goTo(lat: Double, lon: Double, scale: Double? = nil) {
         host.GoTo(lat, lon, scale ?? host.ScaleDenom())
@@ -564,6 +682,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     /// Remembers the camera for the next launch with the same catalog.
     func saveView() {
+        // The remembered camera is the user's own, not a pack session's home view.
+        if host.PackSessionName().size() > 0 { host.ClosePack() }
         host.RememberView()
         _ = host.SaveUserSettings()
     }

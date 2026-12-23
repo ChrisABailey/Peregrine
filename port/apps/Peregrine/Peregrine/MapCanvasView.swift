@@ -20,6 +20,15 @@ final class MapCanvasView: NSView {
     var onTick: ((fv.desk.HostTick) -> Void)?
 
     private let frameLayer = CALayer()
+    /// The magnifier: a circle as wide as the lens and its collar that clips the
+    /// lens frame, with a faint rim. The collar is composed into the frame.
+    private let lensLayer = CALayer()
+    private let lensImageLayer = CALayer()
+    private let lensLabelLayer = CATextLayer()
+    /// The pointer's offset from the lens centre during a lens drag; nil otherwise.
+    private var lensGrab: CGPoint?
+    /// Trackpad scroll over the lens not yet spent on a magnification step, in points.
+    private var lensScroll: CGFloat = 0
     /// The space bar is down: a press grabs the map whatever overlay is edited.
     private var spaceHeld = false
     private var link: CADisplayLink?
@@ -38,6 +47,23 @@ final class MapCanvasView: NSView {
         frameLayer.magnificationFilter = .linear
         frameLayer.isHidden = true
         root.addSublayer(frameLayer)
+
+        lensLayer.masksToBounds = true
+        lensLayer.borderWidth = 1
+        lensLayer.borderColor = NSColor(white: 0.1, alpha: 0.35).cgColor
+        lensLayer.isHidden = true
+        lensImageLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        lensImageLayer.magnificationFilter = .linear
+        lensLayer.addSublayer(lensImageLayer)
+        root.addSublayer(lensLayer)
+        lensLabelLayer.fontSize = 11
+        lensLabelLayer.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        lensLabelLayer.foregroundColor = NSColor.white.cgColor
+        lensLabelLayer.backgroundColor = NSColor(white: 0, alpha: 0.6).cgColor
+        lensLabelLayer.cornerRadius = 4
+        lensLabelLayer.alignmentMode = .center
+        lensLabelLayer.isHidden = true
+        root.addSublayer(lensLabelLayer)
     }
 
     @available(*, unavailable)
@@ -98,11 +124,13 @@ final class MapCanvasView: NSView {
     /// Picks up what the host has for the UI: a frame, a repaint, status text.
     private func pump() {
         let t = host.Tick()
-        if t.new_frame || t.redraw {
+        if t.new_frame || t.redraw || t.lens_frame {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if t.new_frame { showFrame() }
             place()
+            if t.lens_frame { showLensFrame() }
+            placeLens()
             CATransaction.commit()
         }
         if t.status_changed { onStatusChange?() }
@@ -131,6 +159,41 @@ final class MapCanvasView: NSView {
                                                         tx: p.tx, ty: p.ty))
     }
 
+    /// Puts the host's newest lens frame in the lens, sized in points.
+    private func showLensFrame() {
+        guard host.HasLensFrame(),
+              let image = makeImage(width: Int(host.LensFrameWidth()), height: Int(host.LensFrameHeight()),
+                                    copy: { host.CopyLensFrame($0, $1) }) else { return }
+        let side = host.LensFrameSide()
+        lensImageLayer.contents = image
+        lensImageLayer.contentsScale = CGFloat(image.width) / side
+        lensImageLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+    }
+
+    /// Sizes and places the lens, its collar and its label at the host's lens centre.
+    private func placeLens() {
+        let shown = host.LensVisible()
+        lensLayer.isHidden = !shown
+        lensLabelLayer.isHidden = !shown
+        guard shown else { return }
+        let d = host.LensOuterDiameter()
+        let c = CGPoint(x: host.LensCenterX(), y: host.LensCenterY())
+        lensLayer.frame = CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)
+        lensLayer.cornerRadius = d / 2
+        lensImageLayer.position = CGPoint(x: d / 2, y: d / 2)
+        lensImageLayer.isHidden = !host.HasLensFrame()
+        let label = String(host.LensLabel())
+        let zoom = String(format: "%g\u{00D7}", host.LensMagnification())
+        let text = label.isEmpty ? zoom : "\(zoom)  \(label)"
+        lensLabelLayer.string = text
+        lensLabelLayer.contentsScale = window?.backingScaleFactor ?? 2
+        let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width + 12
+        // Below the collar, or above it when the lens is at the bottom edge.
+        var y = c.y + d / 2 + 4
+        if y + 16 > bounds.height { y = c.y - d / 2 - 20 }
+        lensLabelLayer.frame = CGRect(x: c.x - width / 2, y: y, width: width, height: 16)
+    }
+
     /// Renders the current view, waits for the frame and paints it.
     func renderNow() {
         _ = host.Tick()
@@ -141,10 +204,17 @@ final class MapCanvasView: NSView {
 
     private func makeImage() -> CGImage? {
         guard host.HasFrame() else { return nil }
-        let w = Int(host.FrameWidth()), h = Int(host.FrameHeight())
+        return makeImage(width: Int(host.FrameWidth()), height: Int(host.FrameHeight()),
+                         copy: { host.CopyFrame($0, $1) })
+    }
+
+    /// A CGImage over `width` x `height` premultiplied RGBA pixels that `copy` fills.
+    private func makeImage(width w: Int, height h: Int,
+                           copy: (UnsafeMutablePointer<UInt8>, Int) -> Bool) -> CGImage? {
+        guard w > 0, h > 0 else { return nil }
         var bytes = Data(count: w * h * 4)
         let copied = bytes.withUnsafeMutableBytes { buf in
-            host.CopyFrame(buf.baseAddress!.assumingMemoryBound(to: UInt8.self), buf.count)
+            copy(buf.baseAddress!.assumingMemoryBound(to: UInt8.self), buf.count)
         }
         guard copied else { return nil }
         let data = bytes as CFData
@@ -193,16 +263,30 @@ final class MapCanvasView: NSView {
             host.PanPointerDown(p.x, p.y)
             return
         }
+        if host.LensHit(p.x, p.y) {
+            lensGrab = CGPoint(x: p.x - host.LensCenterX(), y: p.y - host.LensCenterY())
+            NSCursor.closedHand.set()
+            return
+        }
         host.PointerDown(p.x, p.y, e.modifierFlags.contains(.shift), Int32(min(e.clickCount, 2)))
     }
 
     override func mouseDragged(with e: NSEvent) {
         let p = point(e)
+        if let grab = lensGrab {
+            host.MoveLens(p.x - grab.x, p.y - grab.y)
+            return
+        }
         host.PointerDrag(p.x, p.y)
     }
 
     override func mouseUp(with e: NSEvent) {
         let p = point(e)
+        if lensGrab != nil {
+            lensGrab = nil
+            NSCursor.arrow.set()
+            return
+        }
         host.PointerUp(p.x, p.y)
         if spaceHeld { NSCursor.openHand.set() }
     }
@@ -254,6 +338,10 @@ final class MapCanvasView: NSView {
     /// from the user zooming in whatever the scroll-direction setting.
     override func scrollWheel(with e: NSEvent) {
         let p = point(e)
+        if host.LensHit(p.x, p.y) {
+            scrollLens(e)
+            return
+        }
         if e.hasPreciseScrollingDeltas {
             host.Scroll(p.x, p.y, e.scrollingDeltaX, e.scrollingDeltaY, true)
         } else {
@@ -261,6 +349,25 @@ final class MapCanvasView: NSView {
             host.Scroll(p.x, p.y, 0, dy, false)
         }
     }
+
+    /// Scrolling over the lens steps its magnification: once per wheel notch,
+    /// or per `lensScrollStep` points of trackpad travel. Away from the user magnifies more.
+    private func scrollLens(_ e: NSEvent) {
+        if e.hasPreciseScrollingDeltas {
+            if e.phase == .began { lensScroll = 0 }
+            lensScroll += e.scrollingDeltaY
+            while abs(lensScroll) >= Self.lensScrollStep {
+                let dir: Int32 = lensScroll > 0 ? 1 : -1
+                lensScroll -= CGFloat(dir) * Self.lensScrollStep
+                _ = host.StepLens(e.isDirectionInvertedFromDevice ? -dir : dir)
+            }
+        } else if e.scrollingDeltaY != 0 {
+            let dy = e.isDirectionInvertedFromDevice ? -e.scrollingDeltaY : e.scrollingDeltaY
+            _ = host.StepLens(dy > 0 ? 1 : -1)
+        }
+    }
+
+    private static let lensScrollStep: CGFloat = 40
 
     // MARK: Keys
 

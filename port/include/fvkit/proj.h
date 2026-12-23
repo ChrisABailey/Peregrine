@@ -115,6 +115,12 @@ class MapProjection {
   bool IsAffine() const { return type_ == ProjectionType::kEqualArc; }
 
   bool Ready() const { return ready_; }
+
+  /// True for a secondary view drawn into an inset (the magnifier). An
+  /// overlay draws through it as usual but keeps its hit-test state, which
+  /// belongs to the main view.
+  bool Inset() const { return inset_; }
+  void SetInset(bool inset) { inset_ = inset; }
   PixelSize SurfaceSize() const { return {width_, height_}; }
   GeoPoint Center() const { return center_; }
   double Scale() const { return scale_; }
@@ -290,6 +296,7 @@ class MapProjection {
   ProjectionType type_ = ProjectionType::kEqualArc;
   ProjectionConstants pc_;
   bool ready_ = false;
+  bool inset_ = false;
 };
 
 // Unwraps lon into the +/-180-degree window around ref (helper shared with

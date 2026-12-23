@@ -10,7 +10,7 @@
 // nothing simply hides nothing.
 //
 // NOTE THE OTHER TWO SWITCHES, which do different things:
-//   * the STYLE SHEET (port/Osm/styles/peregrine-osm.json) decides what is
+//   * the STYLE SHEET (port/Osm/styles/osm-bike-style.json) decides what is
 //     drawn at all and in what order — a family cannot show what the style
 //     never styles;
 //   * `key=` on OSM is the feature's `class` tag (motorway, lake, ...), which

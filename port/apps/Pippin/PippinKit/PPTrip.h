@@ -53,6 +53,10 @@ NS_SWIFT_SENDABLE
 @property(nonatomic, readonly) double remainingMeters;
 @property(nonatomic, readonly) BOOL hasRemaining;
 
+/// The rider is off a guided route, or has not reached it yet. The distance
+/// and arrival are then those of the route's nearest point and are not shown.
+@property(nonatomic, readonly) BOOL offRoute;
+
 /// Predicted arrival, in epoch seconds. Withdrawn below half walking pace,
 /// because an arrival time computed from a stationary rider reads as next
 /// Tuesday and an en-dash is more honest.

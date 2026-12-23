@@ -221,6 +221,7 @@ TEST(Guidance, OneStrayFixIsNotOffRoute) {
   const std::vector<GuidanceEvent> stray = g.OnFix(FixAt(At(107, 40), 1001.0, 7.0));
   EXPECT_TRUE(Only(stray, GuidanceEventType::kOffRoute).empty());
   EXPECT_TRUE(g.state().on_route);
+  EXPECT_TRUE(g.state().progress_known());
 
   g.OnFix(FixAt(At(114, 0), 1002.0, 7.0));
   EXPECT_TRUE(g.state().on_route);
@@ -241,10 +242,84 @@ TEST(Guidance, LeavingTheRouteIsSustainedAndSaidOnce) {
   ASSERT_EQ(off.size(), 1u) << "off route is said once, not every second";
   EXPECT_FALSE(g.state().on_route);
   EXPECT_FALSE(g.state().has_next) << "silent, rather than counting down a corner";
+  EXPECT_FALSE(g.state().progress_known());
 
   // Nothing is announced while it is silent.
   const std::vector<GuidanceEvent> approach = Only(all, GuidanceEventType::kApproach);
   EXPECT_TRUE(approach.empty());
+}
+
+// The L with its first limb as a beach whose sea lies to the south, the
+// seaward side allowed 200 m.
+Guidance BeachRoute() {
+  GuidanceBand band;
+  band.geometry_begin = 0;
+  band.geometry_end = 5;
+  band.faces_deg = 167.0;
+  band.off_route_m = 200.0;
+  Guidance g;
+  g.SetRoute(LGeometry(), LManeuvers(), {band});
+  return g;
+}
+
+// Rides east along the first limb `north_m` off the line for `seconds`.
+std::vector<GuidanceEvent> RideOffset(Guidance* g, double north_m, int seconds,
+                                      double t0, double from_m = 100.0) {
+  std::vector<GuidanceEvent> all;
+  for (int i = 1; i <= seconds; ++i) {
+    const std::vector<GuidanceEvent> e =
+        g->OnFix(FixAt(At(from_m + 3.0 * i, north_m), t0 + i, 3.0));
+    all.insert(all.end(), e.begin(), e.end());
+  }
+  return all;
+}
+
+TEST(Guidance, LowTideSandSeawardOfABeachIsOnRoute) {
+  Guidance g = BeachRoute();
+  g.OnFix(FixAt(At(100, 0), 1000.0, 3.0));
+  const std::vector<GuidanceEvent> all = RideOffset(&g, -150.0, 30, 1000.0);
+  EXPECT_TRUE(Only(all, GuidanceEventType::kOffRoute).empty());
+  EXPECT_TRUE(g.state().on_route);
+  EXPECT_NEAR(g.state().cross_track_m, 150.0, 1.0);
+  EXPECT_DOUBLE_EQ(g.state().off_route_limit_m, 200.0);
+}
+
+TEST(Guidance, LeavingABeachLandwardIsStillOffRouteAt25m) {
+  Guidance g = BeachRoute();
+  g.OnFix(FixAt(At(100, 0), 1000.0, 3.0));
+  const std::vector<GuidanceEvent> all = RideOffset(&g, 40.0, 10, 1000.0);
+  EXPECT_EQ(Only(all, GuidanceEventType::kOffRoute).size(), 1u);
+  EXPECT_FALSE(g.state().on_route);
+  EXPECT_DOUBLE_EQ(g.state().off_route_limit_m, 25.0);
+}
+
+TEST(Guidance, PastTheBeachBandIsOffRouteAndRejoinKeepsTheGap) {
+  Guidance g = BeachRoute();
+  g.OnFix(FixAt(At(100, 0), 1000.0, 3.0));
+  EXPECT_EQ(Only(RideOffset(&g, -230.0, 10, 1000.0), GuidanceEventType::kOffRoute).size(),
+            1u);
+  ASSERT_FALSE(g.state().on_route);
+
+  // 10 m of hysteresis below the band's 200 m, as below the 25 m default.
+  EXPECT_TRUE(Only(RideOffset(&g, -195.0, 1, 1010.0, 130.0), GuidanceEventType::kRejoined)
+                  .empty());
+  EXPECT_EQ(Only(RideOffset(&g, -185.0, 1, 1011.0, 133.0), GuidanceEventType::kRejoined)
+                .size(),
+            1u);
+  EXPECT_TRUE(g.state().on_route);
+}
+
+TEST(Guidance, ABandCoversOnlyItsOwnSegments) {
+  Guidance g = BeachRoute();
+  g.OnFix(FixAt(At(500, -100), 1000.0, 3.0));
+  // On the second limb, south of the beach: 40 m east is off route as usual.
+  std::vector<GuidanceEvent> all;
+  for (int i = 1; i <= 10; ++i) {
+    const std::vector<GuidanceEvent> e =
+        g.OnFix(FixAt(At(540, -100.0 - 3.0 * i), 1000.0 + i, 3.0));
+    all.insert(all.end(), e.begin(), e.end());
+  }
+  EXPECT_EQ(Only(all, GuidanceEventType::kOffRoute).size(), 1u);
 }
 
 // Rule 3, second half: rejoining is immediate, and re-arms the corner that
@@ -314,6 +389,35 @@ TEST(Guidance, ArrivalIsSaidOnceAndEndsTheGuidance) {
   }
   ASSERT_EQ(Only(all, GuidanceEventType::kArrived).size(), 1u);
   EXPECT_FALSE(g.state().has_next);
+}
+
+// The end is the nearest point of the route to a rider far beyond it.
+TEST(Guidance, ARiderFarFromTheRouteNeitherArrivesNorIsGivenTurns) {
+  // 400 km beyond the end, 400 km short of the start, and abeam of the corner.
+  const GeoPoint far_away[] = {At(500, -400000), At(-400000, 0), At(400000, 300)};
+  for (const GeoPoint& p : far_away) {
+    Guidance g = LRoute();
+    std::vector<GuidanceEvent> all;
+    for (int i = 0; i <= 10; ++i) {
+      const std::vector<GuidanceEvent> e = g.OnFix(FixAt(p, 1000.0 + i, 0.0));
+      all.insert(all.end(), e.begin(), e.end());
+      EXPECT_FALSE(g.state().has_next);
+      EXPECT_FALSE(g.state().progress_known());
+    }
+    ASSERT_EQ(all.size(), 1u) << "off route, once, and nothing else";
+    EXPECT_EQ(all[0].type, GuidanceEventType::kOffRoute);
+  }
+}
+
+// A receiver gap ending beyond the destination is not an arrival, and
+// reaching the end afterwards still is.
+TEST(Guidance, AJumpPastTheEndIsNotAnArrival) {
+  Guidance g = LRoute();
+  g.OnFix(FixAt(At(500, -300), 1000.0, 7.0));
+  EXPECT_TRUE(Only(g.OnFix(FixAt(At(500, -900), 1060.0, 7.0)),
+                   GuidanceEventType::kArrived).empty());
+  EXPECT_EQ(Only(g.OnFix(FixAt(At(500, -498), 1120.0, 7.0)),
+                 GuidanceEventType::kArrived).size(), 1u);
 }
 
 // Rule 4: the projection is windowed, and this is the case that needs it.

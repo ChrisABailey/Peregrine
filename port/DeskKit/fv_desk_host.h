@@ -81,6 +81,12 @@ struct HostTick {
   bool rule_filter_requested = false;  ///< show the rule filter builder; see TakeRuleFilterRequest
   bool rule_style_requested = false;   ///< show the rule style pages; see TakeRuleStyleRequest
   bool overlay_manager_requested = false;  ///< show the Overlay Manager; see TakeOverlayManagerRequest
+  bool pack_builder_requested = false;  ///< show Build Pippin Pack; see TakePackBuilderRequest
+  /// The pack job, its offers or a running build changed; re-read the pack builder.
+  bool pack_builder_changed = false;
+  bool open_pack_requested = false;  ///< ask for a pack to open; see TakeOpenPackRequest
+  /// A pack session opened or closed; re-read PackSessionName for the title.
+  bool pack_session_changed = false;
   /// A feature dialog (form, table, style, fields, new layer) opened, closed
   /// or reloaded, or the table's selection moved; re-read them (a closed one
   /// reads as not open).
@@ -89,6 +95,10 @@ struct HostTick {
   /// The Ownship window's contents changed: a fix, a clock move, play or
   /// pause, the rate or the replay range. Re-read `DeskHost::OwnshipPanel`.
   bool ownship_changed = false;
+  bool lens_frame = false;  ///< a newer magnifier frame is available
+  bool route_key_requested = false;  ///< show the Route Key window; see TakeRouteKeyRequest
+  /// Hide the Route Key window; see TakeRouteKeyHideRequest.
+  bool route_key_hide_requested = false;
 };
 
 /// The Ownship window's contents, formatted (`desk::OwnshipPanel`). A
@@ -183,6 +193,7 @@ enum HostFieldType : int {
   kFieldColor = 4,   ///< value "#RRGGBBAA"
   kFieldChoice = 5,  ///< value is the index into the choices
   kFieldPath = 6,    ///< a file or directory; value is the path
+  kFieldAction = 7,  ///< a button labelled `label`; `SetOptionValue` with any value runs it
 };
 
 /// One control of an options page. Values travel as text in the settings
@@ -200,6 +211,8 @@ struct HostOptionsField {
   int choice_count = 0;    ///< kFieldChoice; labels from OptionsChoiceLabel
   bool directory = false;  ///< kFieldPath names a directory
   std::string path_patterns;  ///< kFieldPath file filters, "*.gpx;*.json"; "" = any
+  /// kFieldPath: empty means a file shipped with the app; the row offers Default.
+  bool shipped_default = false;
 };
 
 /// A button on an options page (`OptionsAction`).
@@ -228,6 +241,68 @@ struct HostPackage {
   bool enabled = true;
   bool removable = false;  ///< a user or linked package not already pending removal
   std::string error;       ///< `InspectPackage` only: why the file is not a package
+};
+
+/// A text field of the pack job (`DeskHost::PackField`). A zoom is "" when unset.
+enum HostPackField : int {
+  kPackName = 0,
+  kPackTiles = 1,       ///< the .mbtiles cut from, or the .osm.pbf tilemaker builds from
+  kPackGraph = 2,       ///< the first road source (.osm.pbf, .osm or .fvroad)
+  kPackStyleLight = 3,  ///< the job's light style; "" uses the bundled default (a build takes `osm.style`)
+  kPackStyleDark = 4,   ///< the job's dark style; "" uses the bundled default (a build takes `osm.style_dark`)
+  kPackRules = 5,       ///< bike-weights-city.json; "" uses the bundled default
+  kPackTides = 6,       ///< optional NOAA tide table
+  kPackMinZoom = 7,
+  kPackMaxZoom = 8,
+  kPackFieldCount = 9,
+};
+
+/// What an overlay does in the pack (`PackRole`).
+enum HostPackRole : int {
+  kPackNotInPack = 0,
+  kPackLayerOn = 1,   ///< a layer, on when the pack is first opened
+  kPackLayerOff = 2,  ///< a layer, off when the pack is first opened
+  kPackPoints = 3,    ///< the pack's points
+};
+
+/// One row of the pack builder's feature overlay list (`DeskHost::PackOverlayAt`).
+struct HostPackOverlay {
+  std::string path;
+  std::string table;  ///< GeoPackage table; "" for a whole file
+  std::string label;  ///< the overlay's name, or the file name when it is not open
+  int role = kPackNotInPack;  ///< a `HostPackRole`
+  bool can_layer = false;
+  bool can_points = false;
+  bool open = true;  ///< false for a job entry whose overlay is not open
+};
+
+/// A pippin.ini settings page of the pack builder (`DeskHost::PackSettingsPageAt`).
+struct HostPackPage {
+  std::string id;
+  std::string title;
+  bool available = true;
+  std::string note;  ///< why it is unavailable
+};
+
+/// One pippin.ini setting of the pack builder (`DeskHost::PackSettingAt`).
+struct HostPackSetting {
+  std::string key;  ///< dotted; pass to SetPackSetting / ResetPackSetting
+  std::string label;
+  std::string help;
+  std::string unit;
+  std::string kind;  ///< "bool", "int", "real", "string" or "choice"
+  std::string text;  ///< the value as the control shows it; "" when unset
+  bool set = true;   ///< false for an optional key left unset
+  bool optional = false;
+  bool overridden = false;  ///< differs from the pack's own value; Reset is meaningful
+  bool has_min = false;
+  bool has_max = false;
+  double min = 0;
+  double max = 0;
+  std::string placeholder;  ///< an example value for an unset optional key
+  /// For "choice": the values and their labels, one per line, in the same order.
+  std::string choice_values;
+  std::string choice_labels;
 };
 
 /// What an install did.
@@ -348,8 +423,8 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   int OptionsActionCount(int kind, int page) const;
   HostOptionsAction OptionsActionAt(int kind, int page, int action) const;
   /// Parses `value` as the field's type and offers it to the page; the
-  /// accepted value may be clamped (re-read the field). Returns the error
-  /// message, or "".
+  /// accepted value may be clamped (re-read the field). On a kFieldAction
+  /// field it runs the action. Returns the error message, or "".
   std::string SetOptionValue(int kind, int page, const std::string& key,
                              const std::string& value);
   /// The page's fields back to their declared defaults (not yet applied).
@@ -518,6 +593,21 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   std::string SetRuleShown(int row, int rule, bool shown);
   std::string MoveRule(int row, int from, int to);
   std::string DeleteRule(int row, int rule);
+  // MARK: Sublayers
+
+  /// Layer row `row`'s sublayer tree (`LayerRow::sublayers`), flattened
+  /// depth-first: a row's children follow it at one more depth. Out-of-range
+  /// rows read as empty.
+  int SublayerCount(int row) const;
+  std::string SublayerLabel(int row, int sub) const;
+  std::string SublayerDetail(int row, int sub) const;
+  int SublayerDepth(int row, int sub) const;
+  /// 0 hidden, 1 mixed, 2 shown.
+  int SublayerShown(int row, int sub) const;
+  bool SublayerHasChildren(int row, int sub) const;
+  /// Shows or hides the sublayer and everything under it; the error message or "".
+  std::string SetSublayerShown(int row, int sub, bool shown);
+
   /// The rule right-click menu (`Desk::RuleMenu`); it acts on the current
   /// rule, so the shell selects the rule first.
   int RuleMenuEntryCount() const;
@@ -739,6 +829,8 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   bool TakeFeatureFormRequest();
   bool FeatureFormOpen() const;
   std::string FeatureFormTitle() const;
+  /// True when the open form is over a read-only layer: show values, offer no Apply.
+  bool FeatureFormViewOnly() const;
   /// Controls in form order. Out-of-range indexes read as empty.
   int FormFieldCount() const;
   /// A `fv::desk::FormControl` value: 0 text, 1 multi-line, 2 integer,
@@ -978,6 +1070,68 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   /// last layout; "" outside the plot.
   std::string RouteProfileReadout(double x_pt) const;
 
+  // MARK: Route key
+
+  /// Refreshes the route key from the current route and returns its
+  /// generation, which changes whenever anything below does.
+  uint64_t RouteKeyGeneration();
+  /// True once after the core asked to show the Route Key window (the route
+  /// editor's Route Key tool or the `route.key` command).
+  bool TakeRouteKeyRequest();
+  /// True once after the core asked to hide it (the same toggle).
+  bool TakeRouteKeyHideRequest();
+  /// The shell reports whether the Route Key window is showing, which the
+  /// toggle's checked state follows.
+  void SetRouteKeyShown(bool shown);
+  /// False: no route; the window shows an empty key.
+  bool RouteKeyHasRoute() const;
+  /// The profile the key prices with, e.g. "bicycle".
+  std::string RouteKeyProfile() const;
+  int RouteKeyGroupCount() const;
+  std::string RouteKeyGroupTitle(int group) const;
+  std::string RouteKeyGroupSubtitle(int group) const;
+  int RouteKeyRowCount(int group) const;
+  std::string RouteKeyRowLabel(int group, int row) const;
+  std::string RouteKeyRowDetail(int group, int row) const;
+  /// What the profile makes of the way, e.g. "Bike Kiawah prefers ...".
+  std::string RouteKeyRowSentence(int group, int row) const;
+  /// The row's tier word; "" when not costed.
+  std::string RouteKeyRowTier(int group, int row) const;
+  /// The slider's stop words, best first; 0 for a row without a slider.
+  int RouteKeyRowStopCount(int group, int row) const;
+  std::string RouteKeyRowStopWord(int group, int row, int stop) const;
+  /// The slider's position and the shipped profile's; -1 without a slider.
+  int RouteKeyRowStop(int group, int row) const;
+  int RouteKeyRowDefaultStop(int group, int row) const;
+  /// The slider is off its default.
+  bool RouteKeyRowAdjusted(int group, int row) const;
+  bool RouteKeyRowLocked(int group, int row) const;
+  std::string RouteKeyRowLockReason(int group, int row) const;
+  /// The route's path-type halo colour for the row, 0xRRGGBBAA; false and
+  /// 0 when the profile excludes the way.
+  bool RouteKeyRowHasSwatch(int group, int row) const;
+  uint32_t RouteKeyRowSwatch(int group, int row) const;
+  /// Moves a row's slider and replans the routes on the key's profile;
+  /// returns "" or why not (a locked row, a row without a slider).
+  std::string SetRouteKeyStop(int group, int row, int stop);
+  /// The key's profile has slider positions to reset.
+  bool RouteKeyAdjusted() const;
+  /// Reset all: clears the key's profile's positions and replans; "" or why not.
+  std::string ResetRouteKey();
+  /// The route's colour-by: 0 Plain, 1 Slope, 2 Path type.
+  int RouteKeyColoring() const;
+  /// Sets the route's `route_coloring`; "" or why not.
+  std::string SetRouteKeyColoring(int coloring);
+  /// Slope can be chosen; otherwise `RouteKeySlopeReason` says why.
+  bool RouteKeySlopeEnabled() const;
+  std::string RouteKeySlopeReason() const;
+  /// The slope colours a route is drawn with, as legend stops from steep
+  /// descent to steep climb: the grade in percent (positive is uphill) and
+  /// the colour, 0xRRGGBBAA. Level ground (alpha 0) keeps the route's colour.
+  int RouteKeySlopeStopCount() const;
+  double RouteKeySlopeStopGrade(int stop) const;
+  uint32_t RouteKeySlopeStopColor(int stop) const;
+
   // MARK: Settings
 
   /// Loads peregrine.ini (`fv::Settings::LoadDefault`) and the user settings
@@ -1051,16 +1205,190 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   std::string SetPackageEnabled(const std::string& id, bool enabled);
   std::string RemovePackage(const std::string& id);
 
+  // MARK: Pack builder (port/pack-builder-plan.md)
+
+  /// Enables Tools ▸ Build Pippin Pack…. `defaults_dir` holds pippin.ini,
+  /// pippin-ini.schema.json, bike-weights-city.json, config-peregrine.json and
+  /// process-peregrine.lua (tilemaker), fonts/DejaVuSans.ttf with
+  /// fonts/LICENSE_DEJAVU and an optional maki/ palette; "" is `pack-builder/`
+  /// under the app data dir. The default map styles are
+  /// osm-styles/osm-bike-style.json and osm-bike-style-dark.json beside it.
+  void EnablePackBuilder(const std::string& defaults_dir);
+  /// True once after the core asked to show the pack builder.
+  bool TakePackBuilderRequest();
+  std::string PackField(int field) const;
+  /// What an empty style or rules field uses, for its placeholder:
+  /// "Peregrine default (osm-bike-style.json)". "" for other fields.
+  std::string PackFieldDefault(int field) const;
+  /// Returns the error message, or "". A road source replaces the job's list.
+  /// Naming tiles or roads by hand switches the job to manual sources.
+  std::string SetPackField(int field, const std::string& value);
+  bool PackBeach() const;
+  void SetPackBeach(bool beach);
+  /// Tides from NOAA (PB-D23): the build fetches the table from the station
+  /// below; off, the Tide table file row (`kPackTides`) is used and kept.
+  bool PackTidesNoaa() const;
+  void SetPackTidesNoaa(bool on);
+  /// The job's NOAA station id, as the editable field shows it; "" means the
+  /// nearest station to the area's centre.
+  std::string PackTideStation() const;
+  void SetPackTideStation(const std::string& id);
+  /// The station the build will use once found: its NOAA id and name; "" before.
+  std::string PackTideStationId() const;
+  std::string PackTideStationName() const;
+  /// The station line: name, id and distance, "Finding the NOAA tide
+  /// station…", or why there is none. "" with NOAA tides off or no area.
+  std::string PackTideStationText() const;
+  bool PackBoundsValid() const;
+  /// 0 west, 1 south, 2 east, 3 north, in degrees.
+  double PackBound(int side) const;
+  /// Returns the error message, or "". An inverted box is put in order.
+  std::string SetPackBounds(double west, double south, double east, double north);
+  /// Feature overlays (PB-D25): the open overlays over the area, top of the
+  /// stack first, then job entries whose overlay is not open. None without an area.
+  int PackOverlayCount() const;
+  HostPackOverlay PackOverlayAt(int row) const;
+  /// Gives a row a `HostPackRole`; false, with no change, for a role the row
+  /// does not allow or a second Points.
+  bool SetPackOverlayRole(int row, int role);
+  /// The read-only map styles line: the light and dark OSM styles in use,
+  /// "Peregrine default (<file>)" for the shipped ones.
+  std::string PackStylesText() const;
+  /// The read-only route weights line: "Route weights: as shipped", or the
+  /// profiles the route key's adjustments change in the pack's rules.
+  std::string PackRulesAdjustmentText() const;
+  /// Include elevation in routes: with it on, the build takes every catalogued
+  /// DTED and lidar source over the area. Until set it follows the area's coverage.
+  bool PackIncludeElevation() const;
+  void SetPackIncludeElevation(bool on);
+  /// The read-only line under the box: how much of the area the catalog's
+  /// elevation covers, or "Draw the area first".
+  std::string PackElevationText() const;
+  /// The pippin.ini settings pages (`PackBuilderModel::SettingsPages`); 0 without a schema.
+  int PackSettingsPageCount() const;
+  HostPackPage PackSettingsPageAt(int index) const;
+  int PackSettingCount(const std::string& page) const;
+  HostPackSetting PackSettingAt(const std::string& page, int index) const;
+  /// Sets a setting from its control's text ("true"/"false" for a checkbox, a
+  /// choice's value). Returns the error message, or "". "" unsets an optional key.
+  std::string SetPackSetting(const std::string& key, const std::string& text);
+  /// Returns a setting to the pack's own value.
+  void ResetPackSetting(const std::string& key);
+  /// What stops a build, one per line; "" when it can be built.
+  std::string PackProblems() const;
+  /// What the user should know before a build but does not stop it.
+  int PackWarningCount() const;
+  std::string PackWarningAt(int i) const;
+  /// Tiles the cut may copy over the area (`PackBuilderModel::EstimatedTiles`).
+  int64_t PackEstimatedTiles() const;
+  /// The cost line under the area (`PackBuilderModel::EstimateText`); "" without an area.
+  std::string PackEstimateText() const;
+  /// True when the tiles source is an .osm.pbf or .osm that tilemaker builds from.
+  bool PackTilesFromOsm() const;
+  /// True when the job takes its tiles and roads from the user's catalog
+  /// (PB-D21); false when it names them by hand (the Tiles and Roads rows).
+  bool PackSourcesFromCatalog() const;
+  void SetPackSourcesFromCatalog(bool on);
+  /// The read-only line shown in place of the Tiles and Roads rows in catalog
+  /// mode: "OpenStreetMap: kiawah.osm.pbf — tiles current", or the shortfall.
+  /// "" in manual mode or without an area.
+  std::string PackSourcesText() const;
+  /// True when the chosen extract's tiles are missing or stale and no tile
+  /// build is running: the dialog offers Build Tiles.
+  bool PackCanBuildTiles() const;
+  /// Builds the missing or stale tile sets of the user's catalog
+  /// (`BuildOsmTiles`); the job's sources are resolved again as each set
+  /// lands. "" when started; else why not.
+  std::string BuildPackTiles();
+  /// The tilemaker binary and the directory it runs in, kept in the user
+  /// settings as `osm_tiles.tilemaker` and `osm_tiles.tilemaker_dir`, which
+  /// Map Options > OpenStreetMap edits.
+  /// "" uses $FV_TILEMAKER / PATH and $FV_TILEMAKER_DIR / the binary's directory.
+  std::string PackTilemaker() const;
+  void SetPackTilemaker(const std::string& path);
+  std::string PackTilemakerDir() const;
+  void SetPackTilemakerDir(const std::string& dir);
+  /// Each returns the error message, or "".
+  std::string OpenPackJob(const std::string& path);
+  std::string SavePackJob(const std::string& path);
+  /// The job's file; "" for a new job.
+  std::string PackJobPath() const;
+  bool PackJobDirty() const;
+  /// Enters or leaves editing the pack area on the map. Returns the error message, or "".
+  std::string EditPackArea(bool on);
+  bool EditingPackArea() const;
+  /// Starts building into `out_dir`, and a .pippinpack beside it when `zip`.
+  /// Returns the error message, or "".
+  std::string StartPackBuild(const std::string& out_dir, bool zip);
+  bool PackBuildActive() const;
+  double PackBuildFraction() const;
+  std::string PackBuildStep() const;
+  void CancelPackBuild();
+  /// The finished build's lines for the user; "" before the first build.
+  std::string PackBuildSummary() const;
+  /// True when the last build finished without error.
+  bool PackBuildSucceeded() const;
+  /// The last successful build's pack directory, for Reveal in Finder.
+  std::string PackBuildOutput() const;
+  /// Leaves area editing; call when the window closes. A running build continues.
+  void ClosePackBuilder();
+
+  // MARK: Pack session
+
+  /// Enables File ▸ Open Pippin Pack….
+  void EnablePackSession();
+  /// True once after File ▸ Open Pippin Pack… asked the shell to choose a
+  /// pack (a folder, pack.json or .pippinpack); open the choice with OpenPack.
+  bool TakeOpenPackRequest();
+  /// Opens the pack at `path` as a session (`Desk::OpenPack`). Returns the
+  /// error message, or "".
+  std::string OpenPack(const std::string& path);
+  /// Ends the pack session and restores what it replaced.
+  void ClosePack();
+  /// The open pack's display name; "" without a session.
+  std::string PackSessionName() const;
+  /// The open pack's layers left out of the session, one per line; "" when none.
+  std::string PackSessionProblems() const;
+  /// Follows the app's light or dark appearance (the pack's dark style).
+  void SetDarkAppearance(bool dark);
+
   // MARK: Background jobs
 
-  /// True while a catalog build or ENC import runs.
+  /// True while a catalog build, ENC import or OSM tile build runs.
   bool JobActive() const;
-  /// 0…1, by data sources finished.
+  /// 0…1, by data sources (or OSM tile sets) finished.
   double JobFraction() const;
   /// What the job is doing now, for a progress line.
   std::string JobText() const;
-  /// Stops the job after the data source in progress.
+  /// Stops the job after the data source in progress; an OSM tile build
+  /// stops at once and drops the set in progress.
   void CancelJob();
+  /// Starts building the tiles of every catalogued .osm.pbf whose tiles are
+  /// missing or stale; a finished Generate Coverage does this by itself.
+  /// "" when started or nothing needed building; else why not.
+  std::string BuildOsmTiles();
+  /// True while the job is an OSM tile build, which the shell shows without
+  /// blocking the window (the catalog scan keeps its modal progress).
+  bool JobIsOsmTiles() const;
+
+  // MARK: OSM tile files
+
+  /// The tilemaker Lua profile and config OSM tiles are built with
+  /// (`osm_tiles.profile`, `osm_tiles.config`); "" is the shipped default.
+  std::string OsmTileProfile() const;
+  std::string OsmTileConfig() const;
+  /// Set and saved with the user settings; "" restores the default. Map
+  /// Options sets them the same way.
+  void SetOsmTileProfile(const std::string& path);
+  void SetOsmTileConfig(const std::string& path);
+  /// True once after either file changed (here or through Map Options): the
+  /// shell asks "Regenerate the OpenStreetMap tile sets now?". Later needs no
+  /// call; the next coverage scan finds the sets stale and rebuilds them.
+  bool TakeOsmTileFilesChange();
+  /// Yes: rescans the catalog's OSM sources and rebuilds every set whose
+  /// profile, config or pbf changed, in the background (`JobIsOsmTiles`).
+  /// "" when started or nothing needed building; else why not.
+  std::string RegenerateOsmTiles();
 
   // MARK: Surface and input (points, top-left origin)
 
@@ -1088,8 +1416,9 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
 
   // MARK: Map context menu
 
-  /// Builds the map's right-click menu at `x, y` (`Desk::MapContextMenu`) and
-  /// keeps it until the next call; the number of entries, 0 for no menu.
+  /// Builds the map's right-click menu at `x, y` (`Desk::MapContextMenu`), with
+  /// the road network and the base map after the overlays in its Get Info
+  /// section, and keeps it until the next call; the number of entries, 0 for no menu.
   /// Flattened in preorder like `MenuEntryAt`: a submenu's entries follow it
   /// at `depth + 1`. Entries have no command id; run them by index.
   int OpenMapMenu(double x, double y);
@@ -1145,10 +1474,46 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
   /// The display scale the frame was rendered at (pixels per point).
   double FrameDisplayScale() const;
   FramePlacement Placement() const;
-  /// Blocks until the render worker is idle; for tests and screenshots.
+  /// Blocks until the render and magnifier workers are idle; for tests and screenshots.
   void WaitForRender();
   /// Frames delivered since creation; an interrupted render is not counted.
   uint64_t FramesRendered() const;
+
+  // MARK: Magnifier (port/magnifier-plan.md)
+
+  bool LensVisible() const;
+  void SetLensVisible(bool visible);
+  /// The circle's centre and diameter in points; the circle and its collar are
+  /// kept inside the window.
+  double LensCenterX() const;
+  double LensCenterY() const;
+  double LensDiameter() const;
+  /// The diameter of the lens and its collar, in points; the lens frame is drawn
+  /// clipped to a circle this wide.
+  double LensOuterDiameter() const;
+  /// True when (x, y) is inside the lens; a press there should drag the lens.
+  bool LensHit(double x, double y) const;
+  /// Moves the lens centre to (x, y), in points.
+  void MoveLens(double x, double y);
+  /// One step through 2×, 4×, 8×; positive magnifies more. False at either end.
+  bool StepLens(int direction);
+  double LensMagnification() const;
+  /// 0: the chart nearest the lens scale; 1: the main view's chart, resampled.
+  int LensChartMode() const;
+  void SetLensChartMode(int mode);
+  /// The scale and product the lens draws, "1:250,000 · cadrg TPC"; "" while hidden.
+  std::string LensLabel() const;
+  bool HasLensFrame() const;
+  int LensFrameWidth() const;   ///< pixels
+  int LensFrameHeight() const;  ///< pixels
+  /// Copies the lens frame (RGBA8, premultiplied) into `out`; false when there
+  /// is none or it does not fit. The collar is composed into it: inside the
+  /// circle the lens, across the collar a warped blend into the main frame,
+  /// transparent beyond. A drag or pan recomposes it (`HostTick::lens_frame`).
+  bool CopyLensFrame(uint8_t* out, size_t capacity) const;
+  /// The lens frame's side in points. The circle is centred in it; the rest
+  /// is margin for the collar.
+  double LensFrameSide() const;
 
   // MARK: Ownship
 

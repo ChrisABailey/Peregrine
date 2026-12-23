@@ -59,6 +59,9 @@ struct MapOptionsSource {
   std::function<void(const app::Properties&)> apply;
   /// Buttons shown below a map group's page; ignored on an overlay page.
   std::vector<OptionsAction> actions;
+  /// Path keys whose empty value means a file shipped with the app; their
+  /// rows offer a Default button that empties them.
+  std::vector<std::string> shipped_default_keys;
 };
 
 /// One control: its declaration, the value shown and the value last applied.
@@ -66,6 +69,8 @@ struct OptionsField {
   app::PropertySpec spec;
   app::PropertyValue value;
   app::PropertyValue applied;
+  /// An empty value means a file shipped with the app (`shipped_default_keys`).
+  bool shipped_default = false;
   bool changed() const;
 };
 
@@ -107,9 +112,11 @@ class OptionsPage {
 
   /// Sets the shown value. The overlay's own `SetProperty` decides: a rejected
   /// value changes nothing and its Status is returned; an accepted one is
-  /// stored as the overlay reads it back (so its clamping shows).
+  /// stored as the overlay reads it back (so its clamping shows). On a
+  /// `kAction` field it runs the action now and returns its Status; nothing
+  /// becomes dirty or is written to the settings.
   Status Set(const std::string& key, const app::PropertyValue& value);
-  /// Every field back to its declared default (not yet applied).
+  /// Every field back to its declared default (not yet applied); actions are not run.
   Status ResetToDefaults();
   /// Every field back to its applied value.
   void Revert();
@@ -131,9 +138,11 @@ class OptionsPage {
 
   OptionsPage() = default;
   /// Loads `props` from `settings` under `prefix` and appends its fields. A
-  /// key already on the page is skipped. False when `props` declares nothing.
+  /// key already on the page is skipped; one in `shipped_defaults` is marked
+  /// `shipped_default`. False when `props` declares nothing.
   bool AddPart(std::shared_ptr<app::Properties> props, const std::string& prefix,
-               std::function<void(const app::Properties&)> apply, const Settings& settings);
+               std::function<void(const app::Properties&)> apply, const Settings& settings,
+               const std::vector<std::string>& shipped_defaults = {});
   OptionsField* MutableField(const std::string& key, size_t* part = nullptr);
   bool PartDirty(size_t part) const;
   void MarkApplied();

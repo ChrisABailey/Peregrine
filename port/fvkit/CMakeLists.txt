@@ -40,6 +40,7 @@ add_library(fv_fvkit STATIC
   formats/vpf_enum.cpp
   formats/registry.cpp
   catalog/catalog.cpp
+  hash/xxhash64.cpp
   canvas/cpu_canvas.cpp
   canvas/geo_draw.cpp
   canvas/label_placer.cpp
@@ -201,9 +202,11 @@ if(FVW_BUILD_TESTS)
     test/dted_shaded_adapter_test.cpp
     test/geotiff_adapter_test.cpp
     test/geotiff_dem_test.cpp
+    test/frame_metadata_test.cpp
     test/cadrg_adapter_test.cpp
     test/tiros_adapter_test.cpp
     test/catalog_test.cpp
+    test/xxhash64_test.cpp
     test/canvas_test.cpp
     test/proj_engine_test.cpp
     test/proj_identity_test.cpp

@@ -21,6 +21,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 add_library(fv_deskkit STATIC
   fv_desk_base_map.cpp
   fv_desk_catalog_build.cpp
+  fv_desk_osm_tiles.cpp
   fv_desk_commands.cpp
   fv_desk_desk.cpp
   fv_desk_layers.cpp
@@ -32,6 +33,7 @@ add_library(fv_deskkit STATIC
   fv_desk_layer_fields.cpp
   fv_desk_layer_properties.cpp
   fv_desk_query.cpp
+  fv_desk_route_key.cpp
   fv_desk_layer_style.cpp
   fv_desk_attribute_table.cpp
   fv_desk_fake.cpp
@@ -40,6 +42,7 @@ add_library(fv_deskkit STATIC
   fv_desk_launch.cpp
   fv_desk_library_plugin.cpp
   fv_desk_map_groups.cpp
+  fv_desk_map_info.cpp
   fv_desk_map_options.cpp
   fv_desk_menu_model.cpp
   fv_desk_format.cpp
@@ -57,6 +60,8 @@ add_library(fv_deskkit STATIC
   fv_desk_search.cpp
   fv_desk_tools.cpp
   fv_desk_enc_import.cpp
+  fv_desk_pack_builder.cpp
+  fv_desk_pack_session.cpp
   fv_desk_user_settings.cpp
   fv_desk_web_layers.cpp
   fv_desk_vector_map.cpp
@@ -66,9 +71,13 @@ add_library(fv_deskkit STATIC
 target_include_directories(fv_deskkit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/port/sdk/include
   PRIVATE ${FV_DESK_GEN_DIR} ${FVW_SDK_GEN_DIR})
-target_link_libraries(fv_deskkit PUBLIC fv_viewkit fv_fvkit fv_routekit
+target_link_libraries(fv_deskkit PUBLIC fv_viewkit fv_fvkit fv_routekit fv_pack
   PRIVATE fv_vpf fv_geosym fv_enc fv_osm fv_json fv_png fv_geo_tool ${CMAKE_DL_LIBS})
 target_compile_features(fv_deskkit PUBLIC cxx_std_17)
+# NOAA tides in the pack builder; without libcurl the dialog reports no transport.
+if(TARGET fv_pack_curl)
+  target_link_libraries(fv_deskkit PRIVATE fv_pack_curl)
+endif()
 
 if(FVW_BUILD_TESTS)
   add_executable(fv_deskkit_test
@@ -85,12 +94,18 @@ if(FVW_BUILD_TESTS)
     test/layer_fields_test.cpp
     test/export_selection_test.cpp
     test/layer_properties_test.cpp
+    test/map_info_test.cpp
     test/map_menu_test.cpp
     test/query_test.cpp
     test/recent_overlays_test.cpp
+    test/route_key_model_test.cpp
     test/host_test.cpp
     test/host_packages_test.cpp
     test/enc_import_test.cpp
+    test/pack_builder_test.cpp
+    test/pack_catalog_sources_test.cpp
+    test/host_pack_builder_test.cpp
+    test/pack_session_test.cpp
     test/launch_test.cpp
     test/library_plugin_test.cpp
     test/map_groups_test.cpp
@@ -100,6 +115,7 @@ if(FVW_BUILD_TESTS)
     test/moving_map_editor_test.cpp
     test/moving_map_test.cpp
     test/moving_map_trail_test.cpp
+    test/osm_tiles_test.cpp
     test/ownship_test.cpp
     test/options_test.cpp
     test/overlay_host_test.cpp
@@ -116,11 +132,15 @@ if(FVW_BUILD_TESTS)
   # dem_fixture.h: the libtiff DEM writer shared with the fvkit tests;
   # zip_test_writer.h: builds the .pgpkg archives in packages_test.
   target_include_directories(fv_deskkit_test PRIVATE ${CMAKE_SOURCE_DIR}/port/fvkit/test
-    ${CMAKE_SOURCE_DIR}/port/Enc/test)
+    ${CMAKE_SOURCE_DIR}/port/Enc/test ${CMAKE_SOURCE_DIR}/port/PackBuilder/test)
   target_compile_definitions(fv_deskkit_test PRIVATE
     FV_FEATURE_RIVERS="${CMAKE_SOURCE_DIR}/port/fvkit/test/data/charleston-rivers.geojson"
     FV_MAP_GROUPS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/map-groups.json"
-    FV_OSM_STYLE_JSON="${CMAKE_SOURCE_DIR}/port/Osm/styles/peregrine-osm.json")
+    FV_OSM_STYLE_JSON="${CMAKE_SOURCE_DIR}/port/Osm/styles/osm-bike-style.json"
+    FV_ROUTE_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-city.json"
+    FV_ROUTE_BEACH_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-beach.json"
+    FV_NOAA_FIXTURES="${CMAKE_SOURCE_DIR}/port/PackBuilder/test/noaa"
+    ${FV_PACK_REPO_DEFAULTS})
   # A plugin built for API 1, which the loader must refuse.
   add_library(fv_test_api1_plugin SHARED test/plugins/api1_plugin.c)
   target_include_directories(fv_test_api1_plugin PRIVATE ${CMAKE_SOURCE_DIR}/port/sdk/include)

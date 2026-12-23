@@ -67,6 +67,25 @@ TEST(RouteEditor, ToolsFollowTheEditedRoute) {
   EXPECT_EQ(route.waypoints().size(), 2u);
 }
 
+TEST(RouteEditor, TheRouteKeyToolTogglesTheWindow) {
+  RouteOverlay* edited = nullptr;
+  RouteEditor plain([&] { return edited; });
+  EXPECT_EQ(Find(plain.Tools(), "Route Key"), nullptr);
+
+  bool shown = false;
+  RouteEditor editor([&] { return edited; }, nullptr,
+                     fv::RouteKeyToggle{[&] { shown = !shown; }, [&] { return shown; }});
+  // Offered with no route; the window says there is none.
+  const std::vector<fv::app::MenuNode> tools = editor.Tools();
+  const fv::app::MenuNode* key = Find(tools, "Route Key");
+  ASSERT_NE(key, nullptr);
+  EXPECT_TRUE(key->enabled);
+  EXPECT_FALSE(key->checked);
+  key->action();
+  EXPECT_TRUE(shown);
+  EXPECT_TRUE(Find(editor.Tools(), "Route Key")->checked);
+}
+
 TEST(RouteEditor, AnotherToolTurnsAddModeOff) {
   RouteOverlay route;
   RouteEditor editor([&] { return &route; });

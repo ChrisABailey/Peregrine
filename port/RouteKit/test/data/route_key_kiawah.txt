@@ -1,0 +1,83 @@
+group Paths / 
+  row bike
+    label Bike path
+    detail Light grey with a dark grey outline; the outline alone below zoom 13.5. OSM highway=cycleway, or a path with bicycle=yes, designated or permissive.
+    sentence Bike Kiawah will ride up to 1.43× as far as the shortest way to stay on this.
+    terms cycleway 0.7 = 0.7
+    tier Most preferred rank 0 factor 0.7
+    setting classes.cycleway kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 0 default 0
+  row bike-bridge
+    label Bike path bridge
+    detail A brown-grey outline outside the path, from zoom 14. OSM bridge=yes on a bike path.
+    sentence Bike Kiawah will ride up to 1.43× as far as the shortest way to stay on this.
+    terms cycleway 0.7 = 0.7
+    tier Most preferred rank 0 factor 0.7
+    setting classes.cycleway kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 0 default 0
+  row boardwalk
+    label Boardwalk
+    detail Tan with a dark brown outline, from zoom 14. OSM bridge=boardwalk.
+    sentence Bike Kiawah uses this only when the alternative is more than 1.5× as far.
+    terms footway 1.5 = 1.5
+    tier Acceptable rank 2 factor 1.5
+    setting classes.footway kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 2 default 2
+  row walk
+    label Walking path
+    detail Dashed brown. OSM highway=footway or path that does not admit bicycles.
+    sentence Bike Kiawah uses this only when the alternative is more than 1.5× as far.
+    terms footway 1.5 = 1.5
+    tier Acceptable rank 2 factor 1.5
+    setting classes.footway kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 2 default 2
+  row golf-path
+    label Golf cart path
+    detail Dashed sage, from zoom 15. OSM golf=cartpath or golf=path.
+    sentence Bike Kiawah never routes a bike here.
+    terms excluded
+    tier Never rank -1 factor nan
+    setting golf_cartpath_penalty kind modifier locked 1 reason The routing rules exclude this way.
+    term_settings 
+    stops  stop -1 default -1
+  row track
+    label Dirt track
+    detail Dashed tan. OSM highway=track with an unpaved surface.
+    sentence Bike Kiawah neither seeks this out nor avoids it.
+    terms 1
+    tier Preferred rank 1 factor 1
+    setting classes.track kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 1 default 1
+group Roads / 
+  row main-road
+    label Main road
+    detail Cream with a gold edge. OSM highway=tertiary, secondary, primary or trunk.
+    sentence Bike Kiawah uses this only when the alternative is more than 2× as far.
+    terms tertiary 2 = 2
+    tier Acceptable rank 2 factor 2
+    setting classes.tertiary kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 2 default 2
+  row street
+    label Street
+    detail White with a grey edge, from zoom 12. OSM highway=residential or unclassified.
+    sentence Bike Kiawah will ride up to 1.33× as far as the shortest way to stay on this.
+    terms residential 0.75 = 0.75
+    tier Preferred rank 1 factor 0.75
+    setting classes.residential kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 1 default 1
+  row service
+    label Service road
+    detail Narrow white, from zoom 14. OSM highway=service, other than driveways and parking aisles.
+    sentence Bike Kiawah neither seeks this out nor avoids it.
+    terms 1
+    tier Preferred rank 1 factor 1
+    setting classes.service kind roadType locked 0 reason 
+    term_settings 
+    stops Most preferred|Preferred|Acceptable|Avoided|Last resort|Never stop 1 default 1

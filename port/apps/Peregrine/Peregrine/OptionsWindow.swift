@@ -180,11 +180,13 @@ final class OptionsWindowController: NSWindowController, NSWindowDelegate,
         grid.column(at: 0).xPlacement = .trailing
         form.addArrangedSubview(grid)
         var section: String?
+        var previous: NSView?
         for i in 0..<host.OptionsFieldCount(kind, page) {
             let f = host.OptionsFieldAt(kind, page, i)
             let title = String(f.section)
             if title != section {
                 section = title
+                previous = nil
                 if !title.isEmpty {
                     let heading = NSTextField(labelWithString: title)
                     heading.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
@@ -196,7 +198,21 @@ final class OptionsWindowController: NSWindowController, NSWindowDelegate,
                 }
             }
             let key = String(f.key)
+            if f.type == fv.desk.kFieldAction {
+                // Beside the preceding field's controls when they form a row, else on its own.
+                let button = NSButton(title: String(f.label), target: self,
+                                      action: #selector(runFieldAction(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier("action:" + key)
+                button.toolTip = f.help.empty() ? nil : String(f.help)
+                if let row = previous as? NSStackView {
+                    row.addArrangedSubview(button)
+                } else {
+                    grid.addRow(with: [NSGridCell.emptyContentView, button])
+                }
+                continue
+            }
             let control = makeControl(f, index: i)
+            previous = control
             control.toolTip = f.help.empty() ? nil : String(f.help)
             controls[key] = control
             fieldIndex[key] = i
@@ -242,6 +258,17 @@ final class OptionsWindowController: NSWindowController, NSWindowDelegate,
         showPage()
     }
 
+    /// Runs an action field through the page; a failure shows its message.
+    @objc private func runFieldAction(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, id.hasPrefix("action:"), let window else { return }
+        let error = String(host.SetOptionValue(kind, page, std.string(String(id.dropFirst(7))), ""))
+        guard !error.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = "\(sender.title) failed"
+        alert.informativeText = error
+        alert.beginSheetModal(for: window)
+    }
+
     /// One control for a field, its value set and its action wired.
     private func makeControl(_ f: fv.desk.HostOptionsField, index: Int32) -> NSView {
         let key = String(f.key)
@@ -277,6 +304,13 @@ final class OptionsWindowController: NSWindowController, NSWindowDelegate,
                                   action: #selector(choosePath(_:)))
             choose.identifier = NSUserInterfaceItemIdentifier("choose:" + key)
             let row = NSStackView(views: [text, choose])
+            if f.shipped_default {
+                text.placeholderString = "Default"
+                let reset = NSButton(title: "Default", target: self, action: #selector(resetPath(_:)))
+                reset.identifier = NSUserInterfaceItemIdentifier("reset:" + key)
+                reset.toolTip = "Use the file that ships with Peregrine"
+                row.addArrangedSubview(reset)
+            }
             row.orientation = .horizontal
             return row
         default:
@@ -391,6 +425,12 @@ final class OptionsWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
+    /// Empties a path field, which means the file shipped with the app.
+    @objc private func resetPath(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, id.hasPrefix("reset:") else { return }
+        set(String(id.dropFirst(6)), "")
+    }
+
     /// Offers a value to the model, then shows what it kept.
     private func set(_ key: String, _ value: String) {
         let error = String(host.SetOptionValue(kind, page, std.string(key), std.string(value)))
@@ -423,7 +463,27 @@ final class OptionsWindowController: NSWindowController, NSWindowDelegate,
             if let window { alert.beginSheetModal(for: window) }
             return false
         }
+        if kind == fv.desk.kOptionsMap.rawValue, host.TakeOsmTileFilesChange() { askToRegenerate() }
         return true
+    }
+
+    /// Asks whether to rebuild the OSM tile sets after their tilemaker profile
+    /// or config changed. Later leaves them for the next coverage scan.
+    private func askToRegenerate() {
+        let alert = NSAlert()
+        alert.messageText = "Regenerate the OpenStreetMap tile sets now?"
+        alert.informativeText = "Tile sets built with a different tilemaker profile or config "
+            + "are out of date. Later rebuilds them after the next coverage scan."
+        alert.addButton(withTitle: "Yes")
+        alert.addButton(withTitle: "Later")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let error = String(host.RegenerateOsmTiles())
+        guard !error.isEmpty else { return }
+        let failed = NSAlert()
+        failed.alertStyle = .warning
+        failed.messageText = "The tile sets were not regenerated"
+        failed.informativeText = error
+        failed.runModal()
     }
 
     @objc private func apply(_ sender: Any?) { applyChanges() }

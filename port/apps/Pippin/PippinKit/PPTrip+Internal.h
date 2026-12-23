@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface PPTrip ()
 
 - (instancetype)initWithStats:(const fv::TripStats &)stats
+                     offRoute:(BOOL)offRoute
     NS_DESIGNATED_INITIALIZER;
 
 @end

@@ -85,12 +85,8 @@ struct LegendSheet: View {
                     }
                 }
             }
-            .navigationTitle("Map Key")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", action: onClose)
-                }
+            .toolBar("Map Key") {
+                Button("Done", action: onClose)
             }
         }
         .task { await reload() }

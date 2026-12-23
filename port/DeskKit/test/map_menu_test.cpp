@@ -4,11 +4,14 @@
 // See COPYING.LESSER and NOTICE.md for the full licensing picture.
 
 /// The map's right-click menu through FakeDesk: Get Info on a feature, a
-/// point and a route, and Edit Point… / Edit Route… entering their editors.
+/// point and a route, the Get Info section's shape, and Edit Point… /
+/// Edit Route… entering their editors.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "fv_desk_fake.h"
 #include "fv_route_overlay.h"
@@ -21,13 +24,27 @@ namespace {
 using fv::app::MenuNode;
 using fv::desk::FakeDesk;
 
-const std::string kGetInfo = "Get Info…";
+using fv::desk::AppendGetInfo;
+using fv::desk::GetInfoSource;
 
 /// The top-level item labelled `label`, or null.
 const MenuNode* Item(const MenuNode& menu, const std::string& label) {
   for (const MenuNode& child : menu.children)
     if (child.label == label) return &child;
   return nullptr;
+}
+
+/// True when `menu` ends with a separator and then the item `last`.
+bool EndsWithGetInfo(const MenuNode& menu, const std::string& last) {
+  const size_t n = menu.children.size();
+  return n >= 2 && menu.children[n - 2].is_separator() && menu.children[n - 1].label == last;
+}
+
+/// The labels of `menu`'s children, separators as "".
+std::vector<std::string> Labels(const MenuNode& menu) {
+  std::vector<std::string> out;
+  for (const MenuNode& child : menu.children) out.push_back(child.label);
+  return out;
 }
 
 /// The value of the info row `key` in `section`; "" when there is none.
@@ -100,10 +117,10 @@ TEST_F(MapMenuTest, GetInfoOnAFeatureShowsItsAttributes) {
   desk.editors().SetMode(fv::app::TypeId());
   Render();
 
+  // The only item is Get Info, so no separator leads it.
   const MenuNode menu = desk.MapContextMenu(200, 150);
-  const MenuNode* info = Item(menu, kGetInfo);
-  ASSERT_NE(info, nullptr);
-  EXPECT_EQ(Item(menu, "Edit Point…"), nullptr);
+  EXPECT_EQ(Labels(menu), std::vector<std::string>{"New Layer Info…"});
+  const MenuNode* info = &menu.children.back();
   info->action();
   EXPECT_EQ(fd_.shell().item_info_shown, 1);
   fv::Feature f;
@@ -123,11 +140,18 @@ TEST_F(MapMenuTest, EditPointPutsThePointsInTheirEditorWithThePointSelected) {
   ASSERT_NE(desk.overlays().TopOfWorking(), points);
   Render();
 
+  // The empty point overlay on top has nothing here and is left out; Edit
+  // stays in the points' section, Get Info follows after a separator.
   const MenuNode menu = desk.MapContextMenu(200, 150);
-  const MenuNode* info = Item(menu, kGetInfo);
+  EXPECT_TRUE(EndsWithGetInfo(menu, "Points Info…"));
+  EXPECT_EQ(std::count_if(menu.children.begin(), menu.children.end(),
+                          [](const MenuNode& c) { return c.is_separator(); }),
+            1);
+  const MenuNode* info = Item(menu, "Points Info…");
   ASSERT_NE(info, nullptr);
   info->action();
   EXPECT_EQ(desk.item_info().title, "Fort Moultrie");
+  EXPECT_EQ(desk.item_info().source, "Points");
   EXPECT_EQ(InfoValue(desk.item_info(), "Point", "Category"), "fort");
   EXPECT_FALSE(InfoValue(desk.item_info(), "Point", "Position").empty());
 
@@ -165,7 +189,9 @@ TEST_F(MapMenuTest, GetInfoAndEditRouteFromTheRouteLine) {
 
   // Mid-leg: only the route answers.
   const MenuNode menu = desk.MapContextMenu(200, 150);
-  const MenuNode* info = Item(menu, kGetInfo);
+  EXPECT_TRUE(EndsWithGetInfo(menu, "Route Info…"));
+  EXPECT_EQ(Item(menu, "Points Info…"), nullptr);
+  const MenuNode* info = Item(menu, "Route Info…");
   ASSERT_NE(info, nullptr);
   info->action();
   EXPECT_EQ(desk.item_info().title, route->Name());
@@ -173,11 +199,25 @@ TEST_F(MapMenuTest, GetInfoAndEditRouteFromTheRouteLine) {
   const std::string leg = route->waypoints()[0].label + " → " + route->waypoints()[1].label;
   EXPECT_NE(InfoValue(desk.item_info(), "Legs", leg).find(" km"), std::string::npos);
 
-  // On the shared spot both answer, each Get Info naming its item.
+  // On the shared spot both answer: Edit items stay in their sections, and
+  // a Get Info submenu at the bottom lists the route (drawn on top) first.
   const MenuNode both = desk.MapContextMenu(100, 150);
-  EXPECT_NE(Item(both, "Get Info: Fort Moultrie…"), nullptr);
-  EXPECT_NE(Item(both, "Get Info: " + route->Name() + "…"), nullptr);
-  EXPECT_EQ(Item(both, kGetInfo), nullptr);
+  EXPECT_TRUE(EndsWithGetInfo(both, "Get Info"));
+  const std::vector<std::string> labels = Labels(both);
+  const auto route_edit = std::find(labels.begin(), labels.end(), "Edit Route…");
+  const auto point_edit = std::find(labels.begin(), labels.end(), "Edit Point…");
+  const auto first_rule = std::find(labels.begin(), labels.end(), "");
+  EXPECT_LT(route_edit, first_rule);
+  EXPECT_GT(point_edit, first_rule);
+  EXPECT_LT(point_edit, labels.end() - 2);
+  const MenuNode& get = both.children.back();
+  EXPECT_FALSE(get.action);
+  EXPECT_EQ(Labels(get), (std::vector<std::string>{"Route…", "Points…"}));
+  get.children[0].action();
+  EXPECT_EQ(desk.item_info().title, route->Name());
+  EXPECT_EQ(desk.item_info().source, "Route");
+  get.children[1].action();
+  EXPECT_EQ(desk.item_info().title, "Fort Moultrie");
 
   const MenuNode* edit = Item(both, "Edit Route…");
   ASSERT_NE(edit, nullptr);
@@ -187,6 +227,86 @@ TEST_F(MapMenuTest, GetInfoAndEditRouteFromTheRouteLine) {
   EXPECT_EQ(desk.overlays().TopOfWorking(), route);
   EXPECT_EQ(route->selected(), route->waypoints()[0].label);
   EXPECT_TRUE(fd_.shell().errors.empty());
+}
+
+TEST_F(MapMenuTest, AnOverlayThatNamesNoSourceIsListedUnderItsOwnName) {
+  auto& desk = fd_.desk();
+  auto lower = PointsWithOneAt(200, 150);
+  auto upper = PointsWithOneAt(200, 150);
+  ASSERT_NE(lower, nullptr);
+  ASSERT_NE(upper, nullptr);
+  lower->SetName("forts");
+  upper->SetName("batteries");
+  Render();
+
+  // The overload leaves Get Info out and hands back the sources, top first.
+  std::vector<GetInfoSource> info;
+  const MenuNode sections = desk.MapContextMenu(200, 150, &info);
+  EXPECT_EQ(Item(sections, "Get Info"), nullptr);
+  EXPECT_FALSE(sections.children.back().is_separator());
+  ASSERT_EQ(info.size(), 2u);
+  EXPECT_EQ(info[0].name, "batteries");
+  EXPECT_EQ(info[0].layer, "batteries");
+  EXPECT_EQ(info[1].layer, "forts");
+
+  const MenuNode menu = desk.MapContextMenu(200, 150);
+  ASSERT_FALSE(menu.children.empty());
+  EXPECT_EQ(Labels(menu.children.back()),
+            (std::vector<std::string>{"batteries…", "forts…"}));
+
+  // Two layers with one name: the layer name would repeat it, so it is not added.
+  lower->SetName("batteries");
+  const MenuNode same = desk.MapContextMenu(200, 150);
+  ASSERT_FALSE(same.children.empty());
+  EXPECT_EQ(Labels(same.children.back()),
+            (std::vector<std::string>{"batteries…", "batteries…"}));
+}
+
+TEST(AppendGetInfo, NoSourcesAppendNothing) {
+  MenuNode root;
+  root.children.push_back(MenuNode{"Edit Point…"});
+  AppendGetInfo(&root, {});
+  EXPECT_EQ(Labels(root), std::vector<std::string>{"Edit Point…"});
+}
+
+TEST(AppendGetInfo, OneSourceIsASingleItemAfterASeparator) {
+  int shown = 0;
+  MenuNode root;
+  root.children.push_back(MenuNode{"Edit Route…"});
+  AppendGetInfo(&root, {GetInfoSource{"Route", "Route 1", [&] { ++shown; }}});
+  EXPECT_EQ(Labels(root), (std::vector<std::string>{"Edit Route…", "", "Route Info…"}));
+  root.children.back().action();
+  EXPECT_EQ(shown, 1);
+
+  MenuNode empty;
+  AppendGetInfo(&empty, {GetInfoSource{"AIS", "", nullptr}});
+  EXPECT_EQ(Labels(empty), std::vector<std::string>{"AIS Info…"});
+}
+
+TEST(AppendGetInfo, SeveralSourcesMakeASubmenuInTheGivenOrder) {
+  std::vector<std::string> shown;
+  std::vector<GetInfoSource> sources;
+  for (const char* name : {"Route", "Points", "OpenStreetMap"})
+    sources.push_back(GetInfoSource{name, "layer", [&shown, name] { shown.push_back(name); }});
+  MenuNode root;
+  AppendGetInfo(&root, sources);
+  ASSERT_EQ(Labels(root), std::vector<std::string>{"Get Info"});
+  EXPECT_EQ(Labels(root.children[0]),
+            (std::vector<std::string>{"Route…", "Points…", "OpenStreetMap…"}));
+  root.children[0].children[2].action();
+  EXPECT_EQ(shown, std::vector<std::string>{"OpenStreetMap"});
+}
+
+TEST(AppendGetInfo, OnlyRepeatedNamesGetTheirLayer) {
+  MenuNode root;
+  AppendGetInfo(&root, {GetInfoSource{"Feature Layer", "cafes", nullptr},
+                        GetInfoSource{"Route", "Route 1", nullptr},
+                        GetInfoSource{"Feature Layer", "parks", nullptr},
+                        GetInfoSource{"Feature Layer", "", nullptr}});
+  ASSERT_EQ(root.children.size(), 1u);
+  EXPECT_EQ(Labels(root.children[0]),
+            (std::vector<std::string>{"Feature Layer \u2013 cafes…", "Route…",
+                                      "Feature Layer \u2013 parks…", "Feature Layer…"}));
 }
 
 }  // namespace

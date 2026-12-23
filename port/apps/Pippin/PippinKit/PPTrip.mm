@@ -7,11 +7,15 @@
 
 @implementation PPTrip {
   fv::TripStats _stats;
+  BOOL _offRoute;
 }
 
-- (instancetype)initWithStats:(const fv::TripStats&)stats {
+- (instancetype)initWithStats:(const fv::TripStats&)stats offRoute:(BOOL)offRoute {
   self = [super init];
-  if (self != nil) _stats = stats;
+  if (self != nil) {
+    _stats = stats;
+    _offRoute = offRoute;
+  }
   return self;
 }
 
@@ -26,6 +30,8 @@
 
 - (double)remainingMeters { return _stats.remaining_m; }
 - (BOOL)hasRemaining { return _stats.has_remaining ? YES : NO; }
+
+- (BOOL)offRoute { return _offRoute; }
 
 - (NSTimeInterval)etaTimestamp { return _stats.eta_epoch_s; }
 - (BOOL)hasEta { return _stats.has_eta ? YES : NO; }

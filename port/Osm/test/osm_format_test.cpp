@@ -13,10 +13,12 @@
 #include "fv_osm_format.h"
 
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -100,7 +102,7 @@ TEST(OsmFormat, AMissingDirectoryIsNotFound) {
   EXPECT_EQ(s.code, fv::kNotFound);
 }
 
-TEST(OsmFormat, RegistrationIsIdempotentAndAddsOnlyTheEnumerator) {
+TEST(OsmFormat, RegistrationIsIdempotentAndHasNoRasterSource) {
   fv::RegisterOsmFormat();
   fv::RegisterOsmFormat();
   const fv::FormatFactories* ff = fv::FindFormat("osm");
@@ -109,7 +111,68 @@ TEST(OsmFormat, RegistrationIsIdempotentAndAddsOnlyTheEnumerator) {
   // OSM is vector data: it is drawn through OsmVectorSource + OsmStyleEngine,
   // not through MapEngine's raster compositor, exactly like vpf and enc.
   EXPECT_FALSE(static_cast<bool>(ff->make_raster_source));
+  EXPECT_TRUE(static_cast<bool>(ff->describe_frame));
 
   const std::vector<std::string> keys = fv::RegisteredFormatKeys();
   EXPECT_NE(std::find(keys.begin(), keys.end(), "osm"), keys.end());
+}
+
+TEST(OsmFormat, DescribeFrameListsTheMetadataTableProvenanceAndLayers) {
+  const fs::path path = fs::temp_directory_path() / "fv_osm_describe.mbtiles";
+  fs::remove(path);
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(path.string().c_str(), &db), SQLITE_OK);
+  const char* kSchema =
+      "CREATE TABLE metadata(name TEXT, value TEXT);"
+      "CREATE TABLE tiles(zoom_level INTEGER, tile_column INTEGER,"
+      "                   tile_row INTEGER, tile_data BLOB);"
+      "INSERT INTO metadata VALUES('name','Kiawah'),('format','pbf'),"
+      "  ('description','test tiles'),('attribution','OpenStreetMap contributors'),"
+      "  ('minzoom','6'),('maxzoom','14'),('bounds','-80.2,32.5,-79.9,32.7'),"
+      "  ('generator','tilemaker'),('fv_source','/data/kiawah.osm.pbf'),"
+      "  ('fv_source_hash','0123456789abcdef'),('fv_profile','process-peregrine.lua'),"
+      "  ('fv_extra','kept'),"
+      "  ('json','{\"vector_layers\":[{\"id\":\"transportation\",\"fields\":{}},"
+      "                              {\"id\":\"water\",\"fields\":{}}]}');"
+      "INSERT INTO tiles VALUES(6,17,38,x'00');";
+  char* err = nullptr;
+  const int rc = sqlite3_exec(db, kSchema, nullptr, nullptr, &err);
+  const std::string err_text = err != nullptr ? err : "";
+  sqlite3_free(err);
+  sqlite3_close(db);
+  ASSERT_EQ(rc, SQLITE_OK) << err_text;
+
+  std::vector<fv::FrameMetadataRow> rows;
+  const fv::Status s = fv::DescribeOsmFrame(path.string(), &rows);
+  ASSERT_TRUE(s.ok()) << s.message;
+  std::map<std::string, std::string> m;
+  for (const fv::FrameMetadataRow& r : rows) m.emplace(r.key, r.value);
+  EXPECT_EQ(rows.front().key, "Name");
+  EXPECT_EQ(m["Name"], "Kiawah");
+  EXPECT_EQ(m["Attribution"], "OpenStreetMap contributors");
+  EXPECT_EQ(m["Max zoom"], "14");
+  EXPECT_EQ(m["Generator"], "tilemaker");
+  EXPECT_EQ(m["Source extract"], "/data/kiawah.osm.pbf");
+  EXPECT_EQ(m["Source hash"], "0123456789abcdef");
+  EXPECT_EQ(m["Tile profile"], "process-peregrine.lua");
+  EXPECT_EQ(m["fv_extra"], "kept");
+  EXPECT_EQ(m["Vector layers"], "transportation, water");
+  EXPECT_EQ(m.count("json"), 0u);
+
+  fs::remove(path);
+  EXPECT_FALSE(fv::DescribeOsmFrame(path.string(), &rows).ok());
+}
+
+TEST(OsmFormat, DescribeFrameReadsTheKiawahTiles) {
+  const char* d = getenv("FVW_TESTDATA_DIR");
+  const std::string path = d != nullptr ? std::string(d) + "/OSM/kiawah.mbtiles" : std::string();
+  if (path.empty() || !fs::exists(path)) GTEST_SKIP() << "no OSM kiawah.mbtiles test data";
+  std::vector<fv::FrameMetadataRow> rows;
+  const fv::Status s = fv::DescribeOsmFrame(path, &rows);
+  ASSERT_TRUE(s.ok()) << s.message;
+  std::map<std::string, std::string> m;
+  for (const fv::FrameMetadataRow& r : rows) m.emplace(r.key, r.value);
+  EXPECT_EQ(m["Format"], "pbf");
+  EXPECT_NE(m["Vector layers"].find("transportation"), std::string::npos);
+  EXPECT_FALSE(m["Max zoom"].empty());
 }

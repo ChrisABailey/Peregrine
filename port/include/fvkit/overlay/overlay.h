@@ -44,6 +44,7 @@ class EditTarget;
 class SearchProvider;
 class Properties;
 class ItemInfo;
+class Sublayers;
 class HostAware;
 }  // namespace app
 
@@ -189,6 +190,8 @@ class Overlay {
   virtual app::Properties* AsProperties() { return nullptr; }
   /// What Get Info shows about the item under a point (fvkit/app/capabilities.h).
   virtual app::ItemInfo* AsItemInfo() { return nullptr; }
+  /// Parts listed and toggled under the layer in the layer manager (fvkit/app/capabilities.h).
+  virtual app::Sublayers* AsSublayers() { return nullptr; }
   /// Receives the application's services (fvkit/app/overlay_host.h).
   virtual app::HostAware* AsHostAware() { return nullptr; }
 

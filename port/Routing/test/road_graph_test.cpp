@@ -2132,3 +2132,103 @@ TEST(RoadGraphSignals, SignalsCrossingsAndSurface) {
     EXPECT_EQ(plain.arc(i).crossing, RoadCrossing::kNone);
   }
 }
+
+namespace {
+
+/// Three roads beside a clip box: one inside, one crossing its east edge, one
+/// wholly outside; and a beach polygon outside.
+const char* kClipOsm = R"(<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+ <node id="1" lat="32.6000000" lon="-80.1000000"/>
+ <node id="2" lat="32.6000000" lon="-80.0900000"/>
+ <node id="3" lat="32.6100000" lon="-80.0950000"/>
+ <node id="4" lat="32.6100000" lon="-80.0500000"/>
+ <node id="5" lat="32.6200000" lon="-80.0300000"/>
+ <node id="6" lat="32.6200000" lon="-80.0200000"/>
+ <node id="7" lat="32.6300000" lon="-80.0300000"/>
+ <node id="8" lat="32.6400000" lon="-80.0300000"/>
+ <way id="401">
+  <nd ref="1"/><nd ref="2"/>
+  <tag k="highway" v="residential"/><tag k="name" v="Inside"/>
+ </way>
+ <way id="402">
+  <nd ref="3"/><nd ref="4"/>
+  <tag k="highway" v="residential"/><tag k="name" v="Crossing"/>
+ </way>
+ <way id="403">
+  <nd ref="5"/><nd ref="6"/>
+  <tag k="highway" v="residential"/><tag k="name" v="Outside"/>
+ </way>
+ <way id="404">
+  <nd ref="5"/><nd ref="7"/><nd ref="8"/><nd ref="5"/>
+  <tag k="natural" v="beach"/>
+ </way>
+</osm>
+)";
+
+fs::path WriteClipFixture() {
+  const fs::path path = ScratchDir() / "clip.osm";
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << kClipOsm;
+  return path;
+}
+
+}  // namespace
+
+// A clip keeps ways with any node in the box, whole, and drops the rest.
+TEST(RoadGraphBuild, ClipKeepsWholeWaysThatTouchTheBox) {
+  const fs::path path = WriteClipFixture();
+  fv::routing::RoadGraphBuildOptions opts;
+  opts.beaches = true;
+  opts.clip = true;
+  opts.clip_box = fv::GeoRect{{32.59, -80.11}, {32.615, -80.07}};
+  RoadGraph g;
+  fv::routing::RoadGraphBuildStats st;
+  ASSERT_EQ(fv::routing::BuildRoadGraph({path.string()}, opts, &g, &st).code, fv::kOk);
+
+  std::map<std::string, int> arcs;
+  for (uint32_t i = 0; i < g.arc_count(); ++i) ++arcs[g.name(g.arc(i).name)];
+  EXPECT_EQ(arcs.count("Inside"), 1u);
+  EXPECT_EQ(arcs.count("Crossing"), 1u);
+  EXPECT_EQ(arcs.count("Outside"), 0u);
+  EXPECT_EQ(st.ways_clipped, 1);
+  EXPECT_EQ(st.clip_nodes_inside, 3);
+  EXPECT_EQ(st.beach_polygons, 0);
+  // The crossing way keeps its far node, outside the box.
+  EXPECT_LT(g.bounds().ur.lon, -80.04);
+  EXPECT_GT(g.bounds().ur.lon, -80.06);
+
+  // Unclipped, the same input keeps all three roads and the beach.
+  opts.clip = false;
+  RoadGraph all;
+  ASSERT_EQ(fv::routing::BuildRoadGraph({path.string()}, opts, &all, &st).code, fv::kOk);
+  EXPECT_GT(all.arc_count(), g.arc_count());
+  EXPECT_EQ(st.beach_polygons, 1);
+}
+
+TEST(RoadGraphBuild, KeepGoingFalseInterruptsTheBuild) {
+  const fs::path path = WriteClipFixture();
+  fv::routing::RoadGraphBuildOptions opts;
+  opts.keep_going = [] { return false; };
+  RoadGraph g;
+  EXPECT_EQ(fv::routing::BuildRoadGraph({path.string()}, opts, &g, nullptr).code, fv::kInterrupted);
+}
+
+// The Kiawah extract was cut from us-south with this box and complete_ways,
+// so clipping it to the same box keeps the graph the unclipped build makes.
+TEST(RoadGraphBuild, ClippingAnExtractToItsOwnBoxChangesNothing) {
+  const std::string pbf = KiawahPath("kiawah.osm.pbf");
+  if (!fs::exists(pbf)) GTEST_SKIP() << "no " << pbf;
+  fv::routing::RoadGraphBuildOptions opts;
+  opts.beaches = true;
+  RoadGraph whole;
+  ASSERT_EQ(fv::routing::BuildRoadGraph({pbf}, opts, &whole, nullptr).code, fv::kOk);
+  opts.clip = true;
+  opts.clip_box = fv::GeoRect{{32.55, -80.17}, {32.67, -79.97}};
+  RoadGraph clipped;
+  fv::routing::RoadGraphBuildStats st;
+  ASSERT_EQ(fv::routing::BuildRoadGraph({pbf}, opts, &clipped, &st).code, fv::kOk);
+  EXPECT_EQ(st.ways_clipped, 0);
+  EXPECT_EQ(clipped.node_count(), whole.node_count());
+  EXPECT_EQ(clipped.arc_count(), whole.arc_count());
+}

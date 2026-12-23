@@ -15,6 +15,10 @@ namespace fv {
 RouteEditor::RouteEditor(std::function<RouteOverlay*()> edited, std::function<void()> open_profile)
     : edited_(std::move(edited)), open_profile_(std::move(open_profile)) {}
 
+RouteEditor::RouteEditor(std::function<RouteOverlay*()> edited, std::function<void()> open_profile,
+                         RouteKeyToggle key)
+    : edited_(std::move(edited)), open_profile_(std::move(open_profile)), key_(std::move(key)) {}
+
 Status RouteEditor::Activate() {
   active_ = true;
   return Status::Ok();
@@ -78,15 +82,25 @@ std::vector<app::MenuNode> RouteEditor::Tools() const {
   tools.push_back(app::MenuNode{});
   tools.push_back(node("Elevation Profile", "elevation_profile", routable && open_profile_,
                        on_route([this](RouteOverlay&) { open_profile_(); })));
+  if (key_.toggle) {
+    // Not tied to a route: the window says when there is none.
+    tools.push_back(node("Route Key", "route_key", true, [this] { key_.toggle(); },
+                         key_.shown && key_.shown()));
+  }
   return tools;
 }
 
 Status RegisterRouteEditor(app::OverlayTypeRegistry& registry, app::EditorManager& editors,
                            std::function<void()> open_profile) {
+  return RegisterRouteEditor(registry, editors, std::move(open_profile), RouteKeyToggle{});
+}
+
+Status RegisterRouteEditor(app::OverlayTypeRegistry& registry, app::EditorManager& editors,
+                           std::function<void()> open_profile, RouteKeyToggle key) {
   app::EditorManager* em = &editors;
-  const bool set = registry.SetEditorFactory(RouteOverlay::kTypeId, [em, open_profile] {
+  const bool set = registry.SetEditorFactory(RouteOverlay::kTypeId, [em, open_profile, key] {
     return std::make_unique<RouteEditor>(
-        [em] { return dynamic_cast<RouteOverlay*>(em->edited()); }, open_profile);
+        [em] { return dynamic_cast<RouteOverlay*>(em->edited()); }, open_profile, key);
   });
   if (!set) return Status::Error(kNotFound, "fv.route is not registered");
   return Status::Ok();

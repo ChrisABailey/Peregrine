@@ -11,8 +11,10 @@ import SwiftUI
 ///
 /// The draft is not the route. `PPRoute` is what the map draws; `RouteDraft`
 /// is what the user is typing and may be incomplete or abandoned. OK turns one
-/// into the other; Cancel discards the draft. The draft is owned by
-/// `MapScreen` because "Pick on map" dismisses the sheet.
+/// into the other; Cancel discards the draft. Where the flavor plans in place
+/// (`AppFlavor.searchFirst`) the draft reaches the map as soon as it is
+/// complete and Cancel puts back the route the sheet opened on. The draft is
+/// owned by `MapScreen` because "Pick on map" dismisses the sheet.
 
 // MARK: - Draft
 
@@ -29,6 +31,11 @@ struct RouteStop: Identifiable, Equatable {
     /// a pair.
     /// Filling the row any other way clears this.
     var name: String?
+
+    /// The Start is the rider's position rather than a place. `coordinate`
+    /// then holds the fix the draft was planned from, or nil before a fix.
+    /// Only the first stop carries it; filling the row any other way clears it.
+    var isCurrentLocation = false
 
     static func == (a: RouteStop, b: RouteStop) -> Bool { a.id == b.id }
 }
@@ -77,6 +84,36 @@ final class RouteDraft: ObservableObject {
 
     var hasAnything: Bool { stops.contains { $0.coordinate != nil } }
 
+    /// The Start is the rider's position.
+    var startsAtRider: Bool { stops.first?.isCurrentLocation == true }
+
+    /// The Start is the rider's position and no fix has filled it yet.
+    var awaitsFix: Bool { startsAtRider && stops.first?.coordinate == nil }
+
+    /// Fills stop `index` with a place: a search result, a pick or a tap.
+    func place(at index: Int, coordinate: PPGeoPoint, named name: String?) {
+        guard stops.indices.contains(index) else { return }
+        stops[index].coordinate = coordinate
+        stops[index].name = name
+        stops[index].isCurrentLocation = false
+    }
+
+    /// Fills stop `index` from the fix. Where the flavor plans in place the
+    /// Start becomes the rider's position rather than this coordinate.
+    func useCurrentLocation(at index: Int, fix: PPGeoPoint) {
+        place(at: index, coordinate: fix, named: nil)
+        if index == 0 && AppFlavor.current.searchFirst {
+            stops[0].isCurrentLocation = true
+        }
+    }
+
+    /// Fills a Start at the rider's position that has no fix yet. Once filled
+    /// the Start keeps the fix it was planned from; later fixes are ignored.
+    func riderFixArrived(_ fix: PPGeoPoint) {
+        guard awaitsFix else { return }
+        stops[0].coordinate = fix
+    }
+
     /// The positional label a stop reaches the document under. Must be unique.
     func label(at index: Int) -> String {
         if index == 0 { return "Start" }
@@ -98,8 +135,7 @@ final class RouteDraft: ObservableObject {
     /// or becomes a new End when every stop has one.
     func appendTapped(_ coordinate: PPGeoPoint, named name: String?) {
         if let empty = stops.firstIndex(where: { $0.coordinate == nil }) {
-            stops[empty].coordinate = coordinate
-            stops[empty].name = name
+            place(at: empty, coordinate: coordinate, named: name)
         } else {
             stops.append(RouteStop(coordinate: coordinate, name: name))
         }
@@ -114,13 +150,17 @@ final class RouteDraft: ObservableObject {
         } else {
             stops[last].coordinate = nil
             stops[last].name = nil
+            stops[last].isCurrentLocation = false
         }
     }
 
     /// Reverses the stops, so the route runs from the End back to the Start.
-    /// Names travel with their stops; labels follow position.
+    /// Names travel with their stops; labels follow position. A stop at the
+    /// rider's position that is no longer the Start keeps its coordinate as a
+    /// place.
     func reverse() {
         stops.reverse()
+        for index in stops.indices.dropFirst() { stops[index].isCurrentLocation = false }
     }
 
     /// Only vias can be removed.
@@ -142,8 +182,11 @@ final class RouteDraft: ObservableObject {
     }
 
     /// Loads the draft from the route on the map. An existing route opens on
-    /// the stops form; nothing to edit opens on the search box.
-    func load(from route: PPRoute?) {
+    /// the stops form; nothing to edit opens on the search box. `startsAtRider`
+    /// marks the Start as the rider's position and `destination` names the
+    /// End (`RouteStartState`).
+    func load(from route: PPRoute?, startsAtRider: Bool = false,
+              destination: String? = nil) {
         guard let route, route.waypoints.count > 0 else {
             stops = [RouteStop(), RouteStop()]
             beachUse = Self.lastBeachUse
@@ -153,6 +196,9 @@ final class RouteDraft: ObservableObject {
         }
         stops = route.waypoints.map { RouteStop(coordinate: $0.coordinate) }
         if stops.count == 1 { stops.append(RouteStop()) }
+        stops[0].isCurrentLocation = startsAtRider
+        // A single waypoint is a Start; the End appended for it has no place.
+        if route.waypoints.count >= 2 { stops[stops.count - 1].name = destination }
         if !route.profile.isEmpty { profile = route.profile }
         beachUse = route.beachUse
         avoidHills = route.avoidHills
@@ -162,12 +208,20 @@ final class RouteDraft: ObservableObject {
     /// Accepts a searched destination: it becomes the End, the phone's fix
     /// (if any) becomes the Start, and the phase moves to the form. Writes
     /// the last stop rather than `stops[1]` so a draft with vias is handled.
-    func accept(destination: PPGeoPoint, named name: String,
+    /// A nil name lets the row name the road under the destination. Where the
+    /// flavor plans in place an empty Start becomes the rider's position,
+    /// with or without a fix.
+    func accept(destination: PPGeoPoint, named name: String?,
                 start: PPGeoPoint?) {
         if stops.count < 2 { stops = [RouteStop(), RouteStop()] }
-        stops[stops.count - 1].coordinate = destination
-        stops[stops.count - 1].name = name
-        if let start, stops[0].coordinate == nil {
+        place(at: stops.count - 1, coordinate: destination, named: name)
+        if AppFlavor.current.searchFirst {
+            if stops[0].coordinate == nil || stops[0].isCurrentLocation {
+                stops[0].isCurrentLocation = true
+                stops[0].name = nil
+                if let start { stops[0].coordinate = start }
+            }
+        } else if let start, stops[0].coordinate == nil {
             stops[0].coordinate = start
             // From the phone, not the list: the row names the road under it.
             stops[0].name = nil
@@ -204,6 +258,10 @@ struct RouteSheet: View {
     private var showsBeach: Bool { beachAvailable && AppFlavor.current.showsBeach }
     private var showsHills: Bool { elevationAvailable && AppFlavor.current.showsHills }
 
+    /// The phone sheet's height, so a caller can open it at full height.
+    /// Nil leaves the choice to the sheet.
+    var detent: Binding<PresentationDetent>? = nil
+
     /// Search callback, handed in so this view never sees `MapModel`.
     let search: (String) async -> [PPSearchResult]
     /// What the first phase's box opens on.
@@ -219,6 +277,8 @@ struct RouteSheet: View {
     /// coordinate into the draft; the caller moves the camera.
     let onFrame: (PPSearchResult) -> Void
     let onSubmit: () -> Void
+    /// Starts the ride on the planned route; nil hides Go Now.
+    let onGoNow: (() -> Void)?
 
     /// The mode picker changed. The caller replans the live route's waypoints
     /// with the new profile, never the draft's. Not a submit: Cancel leaves a
@@ -233,8 +293,9 @@ struct RouteSheet: View {
     let onRouteColoringChange: (RouteColoringChoice) -> Void
     let onClear: () -> Void
     let onCancel: () -> Void
-    /// True in the iPad side panel: the confirm button reads Apply and the
-    /// caller keeps the panel open after it, so Cancel reads Close.
+    /// True in the side panel of a flavor that does not plan in place: the
+    /// confirm button reads Apply and the caller keeps the panel open after
+    /// it, so Cancel reads Close.
     var appliesInPlace = false
     /// Map-key settings adjusted on the draft's profile; the chip shows when
     /// above zero.
@@ -262,7 +323,7 @@ struct RouteSheet: View {
         // On the group, not per branch: a sheet has one presentation, and
         // detents applied inside one branch do not resize a sheet presented
         // on the other.
-        .presentationDetents([.medium, .large])
+        .modifier(RouteSheetDetents(selection: detent))
         // Only a pack with a beach has anything for the wind to say here.
         .onAppear { if showsBeach { windFeed.refresh() } }
     }
@@ -283,15 +344,10 @@ struct RouteSheet: View {
                     onFrame(result)
                 },
                 onSearched: onSearched)
-                .navigationTitle("Search")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", action: onCancel)
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Pick on Map") { draft.phase = .stops }
-                    }
+                .toolBar("Search") {
+                    Button("Cancel", action: onCancel)
+                } trailing: {
+                    Button("Pick on Map") { draft.phase = .stops }
                 }
         }
     }
@@ -301,6 +357,10 @@ struct RouteSheet: View {
     private var stopsPhase: some View {
         NavigationStack {
             Form {
+                if let onGoNow, draft.startsAtRider,
+                   route?.exists == true || isPlanning || draft.awaitsFix {
+                    goNowSection(onGoNow)
+                }
                 Section {
                     ForEach(Array(draft.stops.enumerated()), id: \.element.id) {
                         index, stop in
@@ -433,47 +493,66 @@ struct RouteSheet: View {
                     }
                 }
             }
-            .navigationTitle("Route")
             .sheet(item: $sharing) { payload in
                 ShareSheet(items: payload.items, subject: payload.subject)
             }
-            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $tidesShown) {
                 if let tide {
                     TideCard(tide: tide, onClose: { tidesShown = false })
                         .chartDimmedSheet()
                 }
             }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(appliesInPlace ? "Close" : "Cancel", action: onCancel)
+            // Clear is in the bar so it is reachable at the medium detent,
+            // shown only when there is a route, and does not dismiss (clearing
+            // is usually the first half of starting a different route).
+            .toolBar("Route", leading: {
+                Button(appliesInPlace ? "Close" : "Cancel", action: onCancel)
+            }, showsSecondary: route?.exists == true, secondary: {
+                Button(role: .destructive, action: onClear) {
+                    Image(systemName: "trash")
                 }
-                // Clear is in the toolbar so it is reachable at the medium
-                // detent, shown only when there is a route, and does not
-                // dismiss (clearing is usually the first half of starting a
-                // different route).
-                if route?.exists == true {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(role: .destructive, action: onClear) {
-                            Image(systemName: "trash")
-                        }
-                        .accessibilityLabel("Clear Route")
-                    }
-                    // iOS 26 groups adjacent trailing items into one glass
-                    // capsule; Clear is destructive and must not read as part of OK/Apply.
-                    if #available(iOS 26.0, *) {
-                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    }
+                .accessibilityLabel("Clear Route")
+            }, trailing: {
+                if isPlanning {
+                    ProgressView()
+                } else {
+                    Button(appliesInPlace ? "Apply" : "OK", action: onSubmit)
+                        .disabled(!draft.isRoutable)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isPlanning {
-                        ProgressView()
+            })
+        }
+    }
+
+    /// The full-width green Go Now button with the planned distance; a
+    /// spinner while the draft is being planned, and "Waiting for location"
+    /// while the Start is the rider's position and there is no fix.
+    private func goNowSection(_ action: @escaping () -> Void) -> some View {
+        Section {
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    if draft.awaitsFix {
+                        Text("Waiting for location")
+                    } else if isPlanning {
+                        ProgressView().tint(.white)
                     } else {
-                        Button(appliesInPlace ? "Apply" : "OK", action: onSubmit)
-                            .disabled(!draft.isRoutable)
+                        Text("Go Now")
+                        if let route, route.exists {
+                            Text(display.units.distance(route.lengthMeters))
+                                .fontWeight(.regular)
+                        }
                     }
                 }
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 34)
             }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .controlSize(.large)
+            .disabled(isPlanning || !draft.isRoutable)
+            .accessibilityLabel(draft.awaitsFix ? "Waiting for location"
+                                : isPlanning ? "Planning route" : "Go Now")
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -483,19 +562,14 @@ struct RouteSheet: View {
         LocationRow(
             title: draft.label(at: index),
             coordinate: stop.coordinate,
-            chosenName: stop.name,
+            chosenName: stop.isCurrentLocation ? "Current Location" : stop.name,
             currentLocation: currentLocation,
-            onUseCurrent: { fix in
-                // A menu outlives the tap that opened it; check the index here.
-                guard draft.stops.indices.contains(index) else { return }
-                draft.stops[index].coordinate = fix
-                draft.stops[index].name = nil
-            },
+            // A menu outlives the tap that opened it; the draft checks the index.
+            onUseCurrent: { fix in draft.useCurrentLocation(at: index, fix: fix) },
             onPickOnMap: { onPick(index) },
             onSearchResult: { result in
                 guard draft.stops.indices.contains(index) else { return }
-                draft.stops[index].coordinate = result.coordinate
-                draft.stops[index].name = result.title
+                draft.place(at: index, coordinate: result.coordinate, named: result.title)
                 onFrame(result)
             }) {
                 if draft.canRemove(at: index) {
@@ -723,6 +797,19 @@ struct RouteSheet: View {
     }
 }
 
+/// Medium and large, bound to the caller's selection when it has one.
+private struct RouteSheetDetents: ViewModifier {
+    let selection: Binding<PresentationDetent>?
+
+    func body(content: Content) -> some View {
+        if let selection {
+            content.presentationDetents([.medium, .large], selection: selection)
+        } else {
+            content.presentationDetents([.medium, .large])
+        }
+    }
+}
+
 // MARK: - Elevation profile
 
 /// The route's elevation against distance, in the rider's units. The y range
@@ -769,9 +856,10 @@ enum LocationText {
     static func describe(_ coordinate: PPGeoPoint?,
                          place: PPPlace? = nil,
                          chosen: String? = nil) -> String {
-        guard let coordinate else { return "Not set" }
-        // The most specific known fact wins: a chosen name over the road.
+        // The most specific known fact wins: a chosen name over the road. A
+        // Start at the rider's position is named before it has a fix.
         if let chosen, !chosen.isEmpty { return chosen }
+        guard let coordinate else { return "Not set" }
         if let place, place.isUsable { return place.name }
         return String(format: "%.5f, %.5f", coordinate.latitude,
                       coordinate.longitude)

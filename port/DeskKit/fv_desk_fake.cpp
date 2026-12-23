@@ -64,6 +64,9 @@ Status FakeDesk::Render(PixelBuffer* out) {
     base.SetCatalog(desk_->catalog());
     const Status s = base.Render(v, mv.Product(), canvas);
     if (!s.ok()) return s;
+    desk_->SetBaseTileZoom(base.LastTileZoom());
+  } else {
+    desk_->SetBaseTileZoom(std::nullopt);
   }
   const Status s = desk_->overlays().DrawAll(v.Projection(), canvas);
   if (!s.ok()) return s;

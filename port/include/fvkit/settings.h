@@ -89,6 +89,8 @@ class Settings {
 
   // In-memory override, for a command-line flag that should beat the file.
   void Set(const std::string& key, const std::string& value);
+  // Removes an in-memory value, so Has() is false and getters use their default.
+  void Erase(const std::string& key);
 
   // Every key present, sorted. Includes keys nothing reads.
   std::vector<std::string> Keys() const;

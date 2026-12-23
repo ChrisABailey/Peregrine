@@ -62,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for path in pendingFiles { _ = open(file: path, in: main) }
         pendingFiles = []
         for path in args.open {
+            if isPack(path) {
+                _ = open(file: path, in: main)
+                continue
+            }
             let error = String(main.host.OpenOverlayFile(std.string(path)))
             if !error.isEmpty { FileHandle.standardError.write(Data("--open \(path): \(error)\n".utf8)) }
         }
@@ -116,8 +120,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return open(file: filename, in: main)
     }
 
-    /// Opens `filename` as an overlay when a file type claims it, else as a catalog.
+    /// True for a Pippin pack: a .pippinpack, a pack.json or a folder holding one.
+    private func isPack(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        return url.pathExtension.lowercased() == "pippinpack" || url.lastPathComponent == "pack.json"
+            || FileManager.default.fileExists(atPath: url.appendingPathComponent("pack.json").path)
+    }
+
+    /// Opens `filename` as a pack session when it is a Pippin pack (a
+    /// .pippinpack, a pack.json or a folder holding one), as an overlay when a
+    /// file type claims it, else as a catalog.
     private func open(file filename: String, in main: MapWindowController) -> Bool {
+        if isPack(filename) {
+            main.openPack(filename)
+            return main.host.PackSessionName().size() > 0
+        }
         if main.host.OpensAsOverlay(std.string(filename)) {
             return String(main.host.OpenOverlayFile(std.string(filename))).isEmpty
         }

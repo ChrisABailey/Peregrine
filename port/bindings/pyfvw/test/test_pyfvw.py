@@ -1417,7 +1417,7 @@ def test_enc_color_scheme_round_trips():
 
 _OSM_STYLE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
-    "..", "..", "..", "Osm", "styles", "peregrine-osm.json")
+    "..", "..", "..", "Osm", "styles", "osm-bike-style.json")
 
 _OSM_OVERLAY_STYLE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),

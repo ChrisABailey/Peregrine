@@ -41,7 +41,12 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fv_route_doc.h"
@@ -60,6 +65,8 @@ class RouteEditSession {
   // its session (`RouteOverlay::edit()`), so this is a back-reference and not
   // a lifetime anybody has to think about.
   explicit RouteEditSession(RouteOverlay& overlay);
+  /// Waits for a drag replan still running on the worker.
+  ~RouteEditSession();
 
   RouteEditSession(const RouteEditSession&) = delete;
   RouteEditSession& operator=(const RouteEditSession&) = delete;
@@ -175,6 +182,28 @@ class RouteEditSession {
   // leaves no trace in the history at all.
   bool CancelDrag();
 
+  // --- live replan while dragging a calculated route ----------------------
+  //
+  // When the route has a plan at `BeginDrag`, each move replans the legs
+  // touching the dragged waypoint on a worker thread, one query at a time;
+  // a result for a position the pointer has since left is dropped. The
+  // overlay shows a `RouteDragPreview` meanwhile. Release replans the whole
+  // route on the calling thread; Escape restores the waypoints and the plan.
+
+  /// Called by the UI thread each tick during a drag: takes a finished leg
+  /// query, updates the preview, and starts the next query when the pointer
+  /// has moved. True when the preview changed and the map needs a redraw.
+  bool PollDrag();
+  /// True while a live drag waits on a leg query or has one to start.
+  bool drag_replan_pending() const;
+  /// Blocks until the leg query in flight, if any, has finished. Its result
+  /// is still taken by the next `PollDrag`.
+  void WaitForDragQuery();
+  /// How long the pointer must rest before a leg query starts, in ms; 0
+  /// starts one on every move.
+  void SetDragReplanPauseMs(int ms) { drag_pause_ms_ = ms > 0 ? ms : 0; }
+  int drag_replan_pause_ms() const { return drag_pause_ms_; }
+
   // --- the Overlay input SPI, forwarded by RouteOverlay -------------------
 
   bool OnMouseDown(const MouseEvent& e);
@@ -220,6 +249,46 @@ class RouteEditSession {
     bool was_dirty = false;
   };
   Drag drag_;
+
+  /// Starts a leg query for the newest position when none is in flight.
+  void StartLegQuery();
+  /// Rebuilds the overlay's preview from `live_`.
+  void ShowPreview();
+
+  // The live replan of a drag on a calculated route. `posted` counts the
+  // positions the pointer has reached; `shown` is the one whose road legs
+  // are in the preview.
+  struct LiveDrag {
+    bool active = false;
+    RoutePlan saved_plan;
+    RoutePlanOptions options;  // as passed to RouteOverlay::FollowRoads
+    size_t index = 0;
+    std::vector<std::vector<GeoPoint>> base_legs;
+    std::vector<std::vector<GeoPoint>> touched;  // the legs beside `index`
+    bool touched_pending = true;
+    bool is_bicycle = false;
+    uint64_t posted = 0;
+    uint64_t shown = 0;
+    std::chrono::steady_clock::time_point last_move;
+  };
+  LiveDrag live_;
+  // Bumped when a live drag ends, so a query started for it is discarded.
+  uint64_t drag_generation_ = 0;
+  int drag_pause_ms_ = 0;
+
+  // The leg query in flight, or finished and not yet taken by `PollDrag`.
+  struct LegResult {
+    std::atomic<bool> done{false};
+    RoutePlan plan;
+  };
+  struct LegQuery {
+    bool pending = false;
+    uint64_t generation = 0;
+    uint64_t seq = 0;
+    std::shared_ptr<LegResult> result;
+    std::thread thread;
+  };
+  LegQuery query_;
 };
 
 }  // namespace fv

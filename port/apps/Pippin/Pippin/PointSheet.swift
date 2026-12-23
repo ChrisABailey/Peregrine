@@ -41,6 +41,10 @@ final class PointDraft: ObservableObject, Identifiable {
     /// into an icon directory.
     @Published var symbolId: Int64
 
+    /// Extra field values keyed by field key. Keys no field declares are
+    /// carried through untouched.
+    @Published var extraValues: [String: String]
+
     /// Carried through untouched because the editor does not offer them, so a
     /// round trip is lossless for a document authored elsewhere.
     let category: String
@@ -62,6 +66,7 @@ final class PointDraft: ObservableObject, Identifiable {
         url = ""
         remarks = ""
         symbolId = 0
+        extraValues = [:]
         category = ""
         elevationFt = 0
         self.sizePx = sizePx > 0 ? sizePx : 22
@@ -91,6 +96,7 @@ final class PointDraft: ObservableObject, Identifiable {
         url = point.url
         remarks = point.remarks
         symbolId = point.symbolId
+        extraValues = point.extraValues
         category = point.category
         elevationFt = point.elevationFt
         sizePx = point.sizePx
@@ -124,7 +130,8 @@ final class PointDraft: ObservableObject, Identifiable {
             elevationFt: elevationFt,
             remarks: clean(remarks),
             phone: clean(phone),
-            url: clean(url))
+            url: clean(url),
+            extraValues: extraValues.mapValues(clean))
     }
 }
 
@@ -300,9 +307,14 @@ struct PointInfoSheet: View {
     /// The document row `point.symbolId` names, or nil for a bare shape.
     /// Resolved by the caller, which holds the palette.
     let icon: PPPointSymbol?
+    /// The document's extra fields; the point's values for them show as a
+    /// Details section.
+    var fields: [PPPointField] = []
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onClose: () -> Void
+    /// Plans a route from the phone to this point; nil hides the button.
+    var onDirections: (() -> Void)? = nil
 
     @State private var confirmingDelete = false
     /// The share sheet's payload, or nil. A fresh id each time, so sharing
@@ -312,6 +324,8 @@ struct PointInfoSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let onDirections { DirectionsButton(action: onDirections) }
+
                 Section {
                     HStack(spacing: 12) {
                         PointShapeMark(shape: point.shape,
@@ -360,6 +374,15 @@ struct PointInfoSheet: View {
                     }
                 }
 
+                let extras = point.extras(fields: fields, includeEmpty: false)
+                if !extras.isEmpty {
+                    Section("Details") {
+                        ForEach(extras, id: \.field.key) { extra in
+                            ExtraInfoRow(extra: extra)
+                        }
+                    }
+                }
+
                 if !point.remarks.isEmpty {
                     Section("Remarks") {
                         Text(point.remarks)
@@ -396,15 +419,10 @@ struct PointInfoSheet: View {
                     }
                 }
             }
-            .navigationTitle(point.name.isEmpty ? "Pin" : point.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", action: onClose)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Edit", action: onEdit)
-                }
+            .toolBar(point.name.isEmpty ? "Pin" : point.name) {
+                Button("Done", action: onClose)
+            } trailing: {
+                Button("Edit", action: onEdit)
             }
             .sheet(item: $sharing) { payload in
                 ShareSheet(items: payload.items, subject: payload.subject)
@@ -432,6 +450,47 @@ struct PointInfoSheet: View {
     }
 }
 
+/// One extra field on the info sheet: a link for a url or phone value that
+/// opens, otherwise the label and the text.
+private struct ExtraInfoRow: View {
+    let extra: PPPointExtra
+
+    var body: some View {
+        if let link = extra.dialURL ?? extra.webURL {
+            Link(destination: link) {
+                LabeledContent(extra.field.label) {
+                    Text(extra.value)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        } else {
+            LabeledContent(extra.field.label, value: extra.value)
+        }
+    }
+}
+
+// MARK: - Directions
+
+/// The full-width "Directions To" row at the top of the pin sheets.
+struct DirectionsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Section {
+            Button(action: action) {
+                Label("Directions To", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+}
+
 // MARK: - Editor
 
 /// Every field of a point this app lets a user change, plus its location and
@@ -443,6 +502,10 @@ struct PointEditSheet: View {
     /// showing an empty one.
     let symbols: [PPPointSymbol]
 
+    /// The document's extra fields; each gets a row under Details. Empty
+    /// hides the section.
+    var fields: [PPPointField] = []
+
     /// The last fix, or nil, for the Location row's "Current location".
     let currentLocation: PPGeoPoint?
 
@@ -453,6 +516,9 @@ struct PointEditSheet: View {
     let onFrameFound: (PPSearchResult) -> Void
     let onSave: () -> Void
     let onCancel: () -> Void
+    /// Plans a route from the phone to the draft's location without saving
+    /// the pin; nil hides the button. Hidden too until a location is chosen.
+    var onDirections: (() -> Void)? = nil
 
     /// Puts the cursor in the name field for a new point.
     @FocusState private var nameFocused: Bool
@@ -460,6 +526,10 @@ struct PointEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let onDirections, draft.coordinate != nil {
+                    DirectionsButton(action: onDirections)
+                }
+
                 Section("Name") {
                     TextField("Our Beach Spot", text: $draft.name)
                         .focused($nameFocused)
@@ -488,6 +558,14 @@ struct PointEditSheet: View {
                     TextField("(Free Text)", text: $draft.remarks,
                               axis: .vertical)
                         .lineLimit(2...5)
+                }
+
+                if !fields.isEmpty {
+                    Section("Details") {
+                        ForEach(fields, id: \.key) { field in
+                            ExtraFieldRow(field: field, text: extraValue(field.key))
+                        }
+                    }
                 }
 
                 Section {
@@ -525,15 +603,10 @@ struct PointEditSheet: View {
                     }
                 }
             }
-            .navigationTitle(draft.pointId == 0 ? "New Pin" : "Edit Pin")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: onSave).disabled(!draft.isSaveable)
-                }
+            .toolBar(draft.pointId == 0 ? "New Pin" : "Edit Pin") {
+                Button("Cancel", action: onCancel)
+            } trailing: {
+                Button("Save", action: onSave).disabled(!draft.isSaveable)
             }
             .onAppear {
                 // New points only: on an edit the keyboard would hide half
@@ -541,6 +614,11 @@ struct PointEditSheet: View {
                 if draft.pointId == 0 && draft.name.isEmpty { nameFocused = true }
             }
         }
+    }
+
+    private func extraValue(_ key: String) -> Binding<String> {
+        Binding(get: { draft.extraValues[key] ?? "" },
+                set: { draft.extraValues[key] = $0 })
     }
 
     /// The six shapes drawn as themselves, since a list of the words "circle"
@@ -666,5 +744,40 @@ struct PointEditSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+/// One extra field in the editor, with the keyboard its type calls for.
+private struct ExtraFieldRow: View {
+    let field: PPPointField
+    @Binding var text: String
+
+    var body: some View {
+        LabeledContent(field.label) {
+            input
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    @ViewBuilder
+    private var input: some View {
+        switch field.type {
+        case PPPointFieldTypeNumber:
+            TextField("Number", text: $text).keyboardType(.decimalPad)
+        case PPPointFieldTypePhone:
+            TextField("Phone", text: $text)
+                .keyboardType(.phonePad)
+                .textContentType(.telephoneNumber)
+        case PPPointFieldTypeUrl:
+            TextField("Website", text: $text)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        case PPPointFieldTypeDate:
+            TextField("YYYY-MM-DD", text: $text)
+                .keyboardType(.numbersAndPunctuation)
+        default:
+            TextField("", text: $text)
+        }
     }
 }

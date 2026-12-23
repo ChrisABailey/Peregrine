@@ -70,7 +70,7 @@ class Item:
 
 # The rows every region shares. A region's own rows are in REGIONS below.
 COMMON = [
-    Item("port/Osm/styles/kiawah-trails.json", "kiawah-trails.json",
+    Item("port/Osm/styles/osm-beach-style.json", "osm-beach-style.json",
          "the look pippin.ini selects: Kiawah Trails"),
     Item("port/Osm/styles/style.json", "style.json",
          "the alternative look: CyclOSM"),
@@ -85,16 +85,16 @@ COMMON = [
     Item("port/Osm/styles/symbols/osm-liberty-topo.json",
          "symbols/osm-liberty-topo.json",
          "and its index, without which the artwork is one opaque bitmap"),
-    Item("port/Osm/styles/kiawah-trails-dark.json", "kiawah-trails-dark.json",
+    Item("port/Osm/styles/osm-beach-style-dark.json", "osm-beach-style-dark.json",
          "the dark look, drawn while the phone is in dark mode"),
     # The dark look's own sheet: the shared one with the marsh tufts muted.
     Item("port/Osm/styles/symbols/kiawah-dark.png", "symbols/kiawah-dark.png",
          "the dark look's icon artwork"),
     Item("port/Osm/styles/symbols/kiawah-dark.json", "symbols/kiawah-dark.json",
          "and its index"),
-    Item("port/Osm/styles/peregrine-osm.json", "peregrine-osm.json",
-         "the plainer look, and PPMap's compiled-in fallback if osm.style goes"),
-    Item("port/Routing/rules/route-weights.json", "route-weights.json",
+    Item("port/Osm/styles/osm-bike-style.json", "osm-bike-style.json",
+         "the bike look Atlanta uses, and PPMap's fallback without osm.style"),
+    Item("port/Routing/rules/bike-weights-beach.json", "bike-weights-beach.json",
          "the cost rules the walk and cycle profiles come out of"),
     # The label face and its licence, which travel together: the Bitstream
     # Vera licence DejaVu is under permits redistribution only with the
@@ -139,11 +139,9 @@ ATLANTA_INI = {
     "search.initial_text": '"Peach"',
     "routing.graph": '"atlanta.fvroad"',
     # City Rules: private ways are a last resort, not the island's network.
-    "routing.rules": '"route-weights-city.json"',
-    # Kiawah Trails is drawn for an island's bike paths; a city grid needs
-    # every street's riding comfort, the interstates and the parks.
-    "osm.style": '"atlanta-streets.json"',
-    "osm.style_dark": '"atlanta-streets-dark.json"',
+    "routing.rules": '"bike-weights-city.json"',
+    "osm.style": '"osm-bike-style.json"',
+    "osm.style_dark": '"osm-bike-style-dark.json"',
     # A city grid puts the next street closer than Kiawah's cul-de-sacs do.
     "routing.pick_radius_m": "30",
     # Downtown; the forecast is the same anywhere in the box.
@@ -154,6 +152,16 @@ ATLANTA_INI = {
 # Inland: no tide table and no beach, so the tide card and the beach gate stay
 # off. No demo ride either; the Kiawah track would replay 400 km away.
 ATLANTA_DROP = ["tides", "beach", "movingmap.demo_track"]
+
+# Atlanta only: one read-only layer of cafes, the OSM "cafe" POIs of Georgia
+# (Geofabrik free shapefile) styled in Peregrine and cut to the tile pack's
+# bounds. The template's comment-only [layers] section is replaced by this one.
+ATLANTA_LAYER = "layers/atlanta-cafes.gpkg"
+ATLANTA_LAYERS_APPEND = """
+[layers]
+# Read-only feature layers drawn over the map; the menu offers one switch each.
+files = "%s"
+""" % ATLANTA_LAYER
 
 
 def region_ini(values, drop, append=""):
@@ -203,6 +211,7 @@ ENC_S52_FILES = ["chartsymbols.xml", "rastersymbols-day.png",
 CHARLESTON_BOUNDS = "-79.98,32.70,-79.86,32.82"
 
 CHARLESTON_ENC_INI = {
+    "movingmap.min_course_speed_mps": "0.5",
     "routing.legs": '"rhumb"',
     "pippin.home_bounds": '"%s"' % CHARLESTON_BOUNDS,
     "points.seed": '"charleston.fvpoints"',
@@ -222,6 +231,16 @@ min_zoom = 5
 max_zoom = 18
 """
 
+# Charleston only: one read-only feature layer of named places downtown, made
+# by port/tools/make_charleston_layer.py from OpenStreetMap. The template's
+# comment-only [layers] section is replaced by this one.
+CHARLESTON_LAYER = "layers/charleston-downtown.gpkg"
+CHARLESTON_LAYERS_APPEND = """
+[layers]
+# Read-only feature layers drawn over the charts; the menu offers one switch each.
+files = "%s"
+""" % CHARLESTON_LAYER
+
 
 # Tampa Bay: the NOAA Florida exchange set, cut to the cells whose catalogue
 # box touches the bay from Anna Maria to Clearwater. Band 1 is left out; its two
@@ -231,6 +250,7 @@ TAMPA_CELL_BOUNDS = (-82.90, 27.25, -82.35, 28.05)   # west, south, east, north
 TAMPA_BOUNDS = "-82.85,27.2,-82.3,28.0"
 
 TAMPA_ENC_INI = {
+    "movingmap.min_course_speed_mps": "0.5",
     "routing.legs": '"rhumb"',
     "pippin.home_bounds": '"%s"' % TAMPA_BOUNDS,
     "points.seed": '"tampa.fvpoints"',
@@ -319,17 +339,19 @@ REGIONS = {
              "the map: tilemaker, peregrine profile, over the Atlanta cut"),
         Item("testdata/OSM/atlanta.fvroad", "atlanta.fvroad",
              "the road graph, built by fvgraph HONOURING access"),
-        Item("port/Routing/rules/route-weights-city.json",
-             "route-weights-city.json",
+        Item("port/Routing/rules/bike-weights-city.json",
+             "bike-weights-city.json",
              "City Rules: the walk and cycle profiles for a city grid"),
-        Item("port/Osm/styles/atlanta-streets.json", "atlanta-streets.json",
-             "the look the Atlanta pippin.ini selects: Atlanta Streets"),
-        Item("port/Osm/styles/atlanta-streets-dark.json",
-             "atlanta-streets-dark.json",
-             "the same look recoloured for dark mode"),
+        # The light sheet, osm-bike-style.json, is in COMMON.
+        Item("port/Osm/styles/osm-bike-style-dark.json",
+             "osm-bike-style-dark.json",
+             "the look the Atlanta pippin.ini selects, for dark mode"),
+        Item("testdata/%s" % ATLANTA_LAYER, ATLANTA_LAYER,
+             "cafes, cut to the tile pack's bounds"),
         Item("port/apps/Pippin/pippin.ini", "pippin.ini",
              "the settings file, rewritten for Atlanta",
-             transform=region_ini(ATLANTA_INI, ATLANTA_DROP)),
+             transform=region_ini(ATLANTA_INI, ATLANTA_DROP + ["layers"],
+                                  ATLANTA_LAYERS_APPEND)),
     ], "Atlanta", []),
     "charleston-enc": Region(
         [Item("%s/%s" % (ENC_FIXTURE, f), "s52/%s" % f,
@@ -339,10 +361,15 @@ REGIONS = {
         + [Item("testdata/kiawah_cycle.gpx", "kiawah_cycle.gpx",
                 "the demo feed, inside the coastal cell's coverage",
                 debug_only=True)]
+        + [Item("testdata/%s" % CHARLESTON_LAYER, CHARLESTON_LAYER,
+                "named places downtown, from OpenStreetMap "
+                "(port/tools/make_charleston_layer.py)")]
         + [Item("port/apps/Pippin/pippin.ini", "pippin.ini",
                 "the settings file, rewritten for Charleston ENC",
-                transform=region_ini(CHARLESTON_ENC_INI, CHARLESTON_ENC_DROP,
-                                     CHARLESTON_ENC_APPEND))],
+                transform=region_ini(CHARLESTON_ENC_INI,
+                                     CHARLESTON_ENC_DROP + ["layers"],
+                                     CHARLESTON_ENC_APPEND
+                                     + CHARLESTON_LAYERS_APPEND))],
         "Charleston", []),
     "tampa-enc": Region(
         [Item("%s/%s" % (ENC_FIXTURE, f), "s52/%s" % f,

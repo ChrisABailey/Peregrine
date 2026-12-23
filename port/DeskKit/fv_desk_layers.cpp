@@ -53,7 +53,47 @@ std::vector<LayerRow> LayersModel::Rows() const {
       r.source = app::SplitSourceSpec(p->file_spec()).path;
     }
     if (const auto* f = dynamic_cast<const FeatureOverlay*>(o.get())) r.rules = StyleRulesModel::Rows(*f);
+    if (app::Sublayers* t = o->AsSublayers()) r.sublayers = FlattenSublayers(t->SublayerTree());
     rows.push_back(std::move(r));
+  }
+  return rows;
+}
+
+namespace {
+
+/// Appends `node` and its descendants to `out`; returns the leaf ids beneath it
+/// (itself when it is a leaf) and sets `*shown` to how many of them are shown.
+std::vector<std::string> Flatten(const app::SublayerNode& node, int depth, std::vector<SublayerRow>* out,
+                                 size_t* shown) {
+  const size_t at = out->size();
+  out->push_back(SublayerRow{node.id, node.label, node.detail, depth, 2, !node.children.empty(), {}});
+  std::vector<std::string> leaves;
+  size_t on = 0;
+  if (node.children.empty()) {
+    leaves.push_back(node.id);
+    on = node.shown ? 1 : 0;
+  } else {
+    for (const app::SublayerNode& c : node.children) {
+      size_t child_on = 0;
+      std::vector<std::string> l = Flatten(c, depth + 1, out, &child_on);
+      leaves.insert(leaves.end(), l.begin(), l.end());
+      on += child_on;
+    }
+  }
+  SublayerRow& row = (*out)[at];
+  row.shown = on == 0 ? 0 : on == leaves.size() ? 2 : 1;
+  row.leaves = leaves;
+  *shown = on;
+  return leaves;
+}
+
+}  // namespace
+
+std::vector<SublayerRow> FlattenSublayers(const std::vector<app::SublayerNode>& tree) {
+  std::vector<SublayerRow> rows;
+  for (const app::SublayerNode& n : tree) {
+    size_t on = 0;
+    Flatten(n, 0, &rows, &on);
   }
   return rows;
 }

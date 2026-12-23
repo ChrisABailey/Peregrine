@@ -1,0 +1,6 @@
+#!/bin/sh
+# Increments the build component of the Pippin, Osprey and Peregrine versions on
+# every commit. A failure warns rather than blocking the commit.
+python3 -I "$(git rev-parse --show-toplevel)/port/tools/bump_build.py" \
+  || echo "pre-commit: bump_build.py failed; versions not bumped" >&2
+exit 0

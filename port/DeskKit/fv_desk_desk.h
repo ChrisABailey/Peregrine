@@ -23,6 +23,7 @@
 
 #include "fv_desk_attribute_table.h"
 #include "fv_desk_catalog_build.h"
+#include "fv_desk_osm_tiles.h"
 #include "fv_desk_commands.h"
 #include "fv_desk_feature_form.h"
 #include "fv_desk_layer_fields.h"
@@ -39,11 +40,16 @@
 #include "fv_desk_packages.h"
 #include "fv_desk_profile.h"
 #include "fv_desk_query.h"
+#include "fv_desk_route_key.h"
 #include "fv_desk_rule_style.h"
 #include "fv_desk_search.h"
 #include "fv_desk_tools.h"
+#include "fv_desk_vector_map.h"
 #include "fv_desk_web_layers.h"
 #include "fv_desk_workspace.h"
+#include "fv_desk_pack_session.h"
+#include "fv_pack_build.h"
+#include "fv_view_lens.h"
 #include "fv_view_map_view.h"
 #include "fvkit/app/capabilities.h"
 #include "fvkit/app/editor.h"
@@ -64,6 +70,7 @@ class RoutePlanner;
 namespace desk {
 
 class EncImportJob;
+class PackBuilderModel;
 
 /// The native shell: every `AppShell` question plus the desktop extras.
 class DeskShell : public app::AppShell {
@@ -100,6 +107,11 @@ class DeskShell : public app::AppShell {
   /// Hide the layers panel (the toolbar toggle). The shell reports the
   /// panel's state with `Desk::SetLayersShown`.
   virtual void HideLayers() {}
+  /// Show or hide the Route Key window (the route editor's Route Key tool).
+  /// It reads `Desk::route_key()`; the shell reports its state with
+  /// `Desk::SetRouteKeyShown`.
+  virtual void ShowRouteKey() {}
+  virtual void HideRouteKey() {}
   /// Show (or bring forward) the Find dialog (Map ▸ Go To / Find…); it runs
   /// `Desk::Search` and moves with `Desk::GoToSearchRow`.
   virtual void ShowFind() {}
@@ -151,6 +163,17 @@ class DeskShell : public app::AppShell {
   /// Show (or bring forward) the Overlay Manager over `Desk::packages()`; it
   /// works through `Desk::InstallPackage`, `SetPackageEnabled` and `RemovePackage`.
   virtual void ShowOverlayManager() {}
+  /// True when the shell has a Build Pippin Pack window; Tools ▸ Build Pippin
+  /// Pack… is disabled otherwise.
+  virtual bool ProvidesPackBuilder() const { return false; }
+  /// Show (or bring forward) the pack builder over `model`; the AOI is edited
+  /// on the map through `Desk::EditPackArea`.
+  virtual void ShowPackBuilder(std::shared_ptr<PackBuilderModel> /*model*/) {}
+  /// True when the shell can choose a pack for File ▸ Open Pippin Pack….
+  virtual bool ProvidesPackSession() const { return false; }
+  /// Ask for a pack (folder, pack.json or .pippinpack); the shell opens the
+  /// choice with `Desk::OpenPack`.
+  virtual void ChoosePackToOpen() {}
 };
 
 /// The status bar content (port/desktop-plan.md §1d), as text.
@@ -163,6 +186,19 @@ struct StatusBar {
 
 /// "1:50,000" — the denominator rounded to an integer, thousands separated.
 std::string FormatScale(double scale_denom);
+
+/// One Get Info choice on the map's context menu.
+struct GetInfoSource {
+  std::string name;   ///< ItemInfoSheet::source
+  std::string layer;  ///< the layer's display name; tells equal names apart
+  std::function<void()> show;
+};
+
+/// Appends the Get Info section to `root`, after a separator when `root` has
+/// items. One source gives "<Name> Info…"; several give a "Get Info" submenu
+/// with one "<Name>…" per source, in the order given. A name shared by several
+/// sources gets " – <layer>" added when the layer is named otherwise. Nothing is appended for no sources.
+void AppendGetInfo(app::MenuNode* root, const std::vector<GetInfoSource>& sources);
 
 class Desk : public IOwnshipProvider {
  public:
@@ -184,6 +220,11 @@ class Desk : public IOwnshipProvider {
   CommandRegistry& commands() { return commands_; }
   const MenuModel& menus() const { return menus_; }
   view::MapView& map_view() { return *view_; }
+  /// The magnifier over the map view (port/magnifier-plan.md).
+  view::Lens& lens() { return lens_; }
+  const view::Lens& lens() const { return lens_; }
+  /// What the map group can draw at `p`, finest first.
+  std::vector<view::LadderProduct> ProductsAt(const GeoPoint& p) const;
   const MapGroups& groups() const { return groups_; }
 
   /// Re-registers the dynamic commands and rebuilds the menus. Needed only
@@ -245,6 +286,9 @@ class Desk : public IOwnshipProvider {
   /// The hover hint from the base map under the pointer; overlay and editor
   /// hints take precedence over it.
   void SetMapHint(app::HintText hint);
+  /// The zoom the base map's last frame was drawn at, shown after the product
+  /// in the status bar; none for a map that is not a tile pyramid.
+  void SetBaseTileZoom(std::optional<TileZoom> zoom) { base_tile_zoom_ = zoom; }
   /// The floating tip for the pointer: the overlay hit's, else the base map's.
   const std::string& HoverToolTip() const { return tool_tip_; }
 
@@ -264,18 +308,54 @@ class Desk : public IOwnshipProvider {
   Status GenerateCoverage();
   /// The running or just-finished build, or null.
   const CatalogBuild* catalog_build() const { return build_.get(); }
-  /// True while a catalog build or an ENC import runs.
-  bool Building() const { return build_ != nullptr || enc_import_ != nullptr; }
+  /// True while a catalog build, an ENC import or an OSM tile build runs.
+  bool Building() const {
+    return build_ != nullptr || enc_import_ != nullptr || osm_tiles_ != nullptr;
+  }
   /// True when the running job has finished and waits for `PollCatalogBuild`.
   bool JobFinished() const;
-  /// Cancels the catalog build or ENC import in progress.
+  /// Cancels the catalog build, ENC import or OSM tile build in progress.
   void CancelCatalogBuild();
   /// Picks up a finished job. A finished build refreshes the catalog's
   /// groups, recentres if the catalog had no map data before, and shows the
-  /// build's summary. A finished import that installed a set starts a rescan
+  /// build's summary; unless it was cancelled it then starts an OSM tile
+  /// build when OSM rows are missing or stale. A finished tile build
+  /// refreshes the groups and shows its summary. A finished import that installed a set starts a rescan
   /// of the charts directory's `enc` folder, and its summary waits for that
   /// rescan. Call from the UI thread; true when a job finished.
   bool PollCatalogBuild();
+  /// Builds the `.mbtiles` of every catalogued `.osm.pbf` whose tiles are
+  /// missing or stale, in the background (`OsmTileBuild`), with the tilemaker
+  /// from the pack builder's settings and the pack defaults' config and
+  /// profile. Needs a catalog file (in a pack session, the user's catalog
+  /// the session replaced); refused while a job runs. Ok without starting
+  /// anything when every set is current.
+  Status BuildOsmTiles();
+  /// The running or just-finished OSM tile build, or null.
+  const OsmTileBuild* osm_tile_build() const { return osm_tiles_.get(); }
+  /// The tilemaker Lua profile and config OSM tile builds use, as set
+  /// (`osm_tiles.profile`, `osm_tiles.config`); "" means the pack defaults' file.
+  std::string OsmTileProfile() const;
+  std::string OsmTileConfig() const;
+  /// Sets both files in the settings and the user settings ("" erases). A
+  /// change updates the names scans expect (`SetOsmTileProfileNames`) and is
+  /// reported once by `TakeOsmTileFilesChange`. Map Options does the same.
+  void SetOsmTileFiles(const std::string& profile, const std::string& config);
+  /// True once after the profile or config changed: the shell then asks
+  /// whether to regenerate the tile sets now.
+  bool TakeOsmTileFilesChange();
+  /// Rescans the catalog's OSM data sources, so sets built with another
+  /// profile or config read stale, then builds every missing or stale set.
+  /// A running tile build is cancelled first; refused while a catalog build
+  /// or ENC import runs, in a pack session, or without a catalog file.
+  Status RegenerateOsmTiles();
+  /// True when the running tile build has landed a set since the last `PollOsmTileSets`.
+  bool OsmTileSetLanded() const {
+    return osm_tiles_ && osm_tiles_->Progress().landed != osm_tiles_landed_;
+  }
+  /// Refreshes the catalog's groups when the running tile build has landed a
+  /// set since the last call. UI thread; true when it had.
+  bool PollOsmTileSets();
   /// Turns a redraw an overlay requested through its host, from any thread,
   /// into a shell invalidate. Call from the UI thread; true when one was pending.
   bool FlushOverlayRedraw();
@@ -290,8 +370,43 @@ class Desk : public IOwnshipProvider {
   const EncImportJob* enc_import() const { return enc_import_.get(); }
   /// The charts directory imports go to, absolute; empty when none is known.
   std::string EncChartsDir() const;
-  /// Blocks until a running build finishes, then polls it; for tests.
+
+  /// Files a pack job may leave unnamed (pippin.ini template, rules, font,
+  /// palette); the shell sets its bundle's copies before the builder opens.
+  void SetPackDefaults(pack::PackDefaults defaults);
+  /// The pack builder's model, made on first use and kept while the desk lives.
+  /// It starts with a catalog-mode job and reads the user's catalog, also
+  /// during a pack session; catalog changes resolve its sources again.
+  std::shared_ptr<PackBuilderModel> PackBuilder();
+  /// Reads the open overlays the builder offers (`PackBuilderModel::RefreshOverlayOffers`).
+  void RefreshPackOffers();
+  /// Enters (or leaves) editing the pack area on the map. Entering adds the
+  /// area overlay to the stack; leaving removes it.
+  Status EditPackArea(bool on);
+  /// True while the pack area overlay is being edited.
+  bool EditingPackArea() const;
+  /// Opens a pack session over the pack at `path` (`ReadPack`), closing any
+  /// open one first. The pack's tiles replace the catalog, its styles, road
+  /// graph and rules override the settings, its feature layers open
+  /// read-only in file order (hidden ones invisible), its points open as an
+  /// overlay above them and the view goes to its home bounds. A layer that
+  /// does not open is skipped and listed in `pack_problems`. On failure nothing changes.
+  Status OpenPack(const std::string& path);
+  /// Ends the pack session: closes its points overlay and layers and restores
+  /// the current overlay, catalog, map group, settings and view it replaced.
+  void ClosePack();
+  /// The open pack, or null.
+  const PackContents* open_pack() const;
+  /// The open pack's layers that were left out of the session, one line each; empty without one.
+  const std::vector<std::string>& pack_problems() const;
+  /// Follows the app's light or dark appearance; a pack session draws with
+  /// the pack's dark style while dark, when the pack has one.
+  void SetDarkAppearance(bool dark);
+  /// Blocks until a running build finishes, then polls it; for tests. An OSM
+  /// tile build the poll starts is left running.
   void WaitForCatalogBuild();
+  /// Blocks until a running OSM tile build finishes, then polls it; for tests.
+  void WaitForOsmTiles();
 
   /// The groups with coverage in the catalog, in table order.
   const std::vector<const MapGroup*>& AvailableGroups() const { return available_; }
@@ -347,12 +462,17 @@ class Desk : public IOwnshipProvider {
   bool OverlayPointerUp(double x_pt, double y_pt);
   /// The map's right-click menu at `x_pt, y_pt` (points from the top-left):
   /// a section per overlay under the point, top first, holding the overlay's
-  /// own items, then Get Info… and, for an item with an editor, its Edit item.
-  /// Get Info items name their item when the menu has more than one. No
-  /// children when nothing is there.
+  /// own items and, for an item with an editor, its Edit item; then the Get
+  /// Info section (AppendGetInfo). No children when nothing is there.
   app::MenuNode MapContextMenu(double x_pt, double y_pt);
+  /// The overlay sections of the menu above, without Get Info. Fills `info`
+  /// with one source per overlay that has an item at the point, topmost first,
+  /// for the host to compose with its own sources.
+  app::MenuNode MapContextMenu(double x_pt, double y_pt, std::vector<GetInfoSource>* info);
   /// The sheet the last Get Info showed.
   const app::ItemInfoSheet& item_info() const { return item_info_; }
+  /// Shows `sheet` in the Get Info window.
+  void ShowItemInfo(app::ItemInfoSheet sheet);
   /// Makes `overlay` current in its editor, raised to the top of the stack,
   /// then runs `select` (may be null). kUnsupported when its type has no editor.
   Status EditItem(const std::shared_ptr<Overlay>& overlay, const std::function<void()>& select);
@@ -501,6 +621,10 @@ class Desk : public IOwnshipProvider {
   Status RenameRule(size_t layer_row, size_t rule_row, const std::string& name);
   Status SetRuleType(size_t layer_row, size_t rule_row, const std::string& type);
   Status SetRuleShown(size_t layer_row, size_t rule_row, bool shown);
+  /// Shows or hides sublayer row `sub` of the layer (`LayerRow::sublayers`)
+  /// and every leaf beneath it, then repaints. Not undoable: it is a view
+  /// setting, like the layer's own check box.
+  Status SetSublayerShown(size_t layer_row, size_t sub, bool shown);
   Status MoveRule(size_t layer_row, size_t from, size_t to);
   Status DeleteRule(size_t layer_row, size_t rule_row);
   /// Copies a line rule beneath itself as its casing (`StyleRulesModel::AddCasing`)
@@ -637,6 +761,34 @@ class Desk : public IOwnshipProvider {
   /// "Terrain Profile — <route name>".
   const std::string& route_profile_title() const { return profile_title_; }
 
+  // MARK: Route key
+  /// Rebuilds the route key from the current route (the route being edited,
+  /// else the current overlay when it is a route), its profile, the rules in
+  /// force and the base map style's legend. True when the key changed.
+  bool UpdateRouteKey();
+  /// The key as of the last `UpdateRouteKey`.
+  const RouteKeyModel& route_key() const { return route_key_; }
+  /// Moves a row's slider for the key's profile, keeps it in the user
+  /// settings and replans every route planned on that profile.
+  Status SetRouteKeyStop(size_t group, size_t row, int stop);
+  /// Clears the key's profile's slider positions and replans as above.
+  Status ResetRouteKey();
+  /// Sets the key's route's `route_coloring` property. kUnsupported for
+  /// Slope when the road graph has no heights, with the key's reason.
+  Status SetRouteKeyColoring(RouteColoring coloring);
+  /// True while a waypoint drag on the edited route waits on a leg query
+  /// or has one to start (`RouteEditSession::drag_replan_pending`).
+  bool RouteDragPending() const;
+  /// Asks the shell to show the Route Key window, or to hide it when it is showing.
+  void ToggleRouteKey();
+  /// The shell reports whether the Route Key window is showing.
+  void SetRouteKeyShown(bool shown) { route_key_shown_ = shown; }
+  bool route_key_shown() const { return route_key_shown_; }
+  /// Advances the edited route's live drag (`RouteEditSession::PollDrag`)
+  /// and requests a redraw when its preview changed. True when it did.
+  /// Call on the UI thread with the overlay stack held.
+  bool PollRouteDrag();
+
   // MARK: Workspace
   /// The window's state now. Writes the overlay configuration through
   /// `OverlaySession::SaveConfiguration("workspace")`.
@@ -658,7 +810,8 @@ class Desk : public IOwnshipProvider {
   /// A fresh Map ▸ Options model over the map groups and current settings.
   std::shared_ptr<OptionsModel> MapOptions() const;
   /// Applies `model` like `ApplyOverlayOptions`, then bumps
-  /// `MapStyleGeneration()` so the base map is drawn afresh.
+  /// `MapStyleGeneration()` so the base map is drawn afresh. A changed tile
+  /// profile or config is reported by `TakeOsmTileFilesChange`.
   Status ApplyMapOptions(OptionsModel& model);
   /// Adds the options of a map group, replacing any source for the same group.
   void RegisterMapOptions(MapOptionsSource source);
@@ -735,7 +888,6 @@ class Desk : public IOwnshipProvider {
   /// The file overlay File ▸ Save/Close act on: the current overlay when it
   /// is a file overlay. Null otherwise.
   Overlay* FileTarget() const;
-  std::vector<view::LadderProduct> ProductsAt(const GeoPoint& p) const;
   void ApplyGroupToView();
   /// Reopens the elevation sources from the catalog and rebinds every
   /// HostAware overlay, which opens its own through OverlayHost::OpenElevation.
@@ -750,6 +902,11 @@ class Desk : public IOwnshipProvider {
   /// Reopens the route planner when the routing settings changed and hands
   /// it to every open route.
   void ResolveRoutePlanner();
+  /// The route the key speaks for; null with none.
+  RouteOverlay* KeyRoute() const;
+  /// Hands the key's slider positions to the planner and replans every
+  /// route whose plan was priced with `profile`, the way it was planned.
+  void RouteAdjustmentsChanged(const std::string& profile);
   /// Starts driving a moving map overlay that joined the stack.
   void AttachMovingMap(Overlay& overlay);
   /// The demo feed's path: the first planned route's roads, else its waypoints.
@@ -833,6 +990,7 @@ class Desk : public IOwnshipProvider {
   std::shared_ptr<LayerSelectionModel> selection_;
   std::shared_ptr<QueryBuilderModel> query_;
   std::shared_ptr<QueryBuilderModel> select_query_;
+  std::optional<TileZoom> base_tile_zoom_;
   uint64_t layers_generation_ = 0;
   std::shared_ptr<FeatureFormModel> form_;
   std::shared_ptr<AttributeTableModel> table_;
@@ -843,6 +1001,7 @@ class Desk : public IOwnshipProvider {
   CommandRegistry commands_;
   MenuModel menus_;
   std::unique_ptr<view::MapView> view_;
+  view::Lens lens_;
 
   std::shared_ptr<Catalog> catalog_;
   std::string catalog_path_;
@@ -860,6 +1019,22 @@ class Desk : public IOwnshipProvider {
   std::unique_ptr<CatalogBuild> build_;
   bool build_had_data_ = false;
   std::unique_ptr<EncImportJob> enc_import_;
+  std::unique_ptr<OsmTileBuild> osm_tiles_;
+  int osm_tiles_landed_ = 0;  ///< sets of the running tile build already refreshed
+  /// Starts the tile build for `tasks`; nothing when it is empty.
+  void StartOsmTiles(std::vector<OsmTileTask> tasks);
+  /// Tells scans which profile and config names derived sets should record.
+  void SyncOsmTileProfileNames();
+  bool osm_tile_files_changed_ = false;
+  pack::PackDefaults pack_defaults_;
+  std::shared_ptr<PackBuilderModel> pack_builder_;
+  struct PackSession;
+  std::unique_ptr<PackSession> pack_session_;
+  bool dark_appearance_ = false;
+  /// Sets `osm.style` to the session pack's light or dark style and redraws.
+  void ApplyPackStyle();
+  /// Opens the session pack's feature layers read-only; failures go to the pack's problems.
+  void OpenPackLayers();
   ToolConfig tool_config_;
   std::string import_summary_;  ///< a finished import's lines, shown with its rescan
   std::shared_ptr<IElevationSource> elevation_;
@@ -874,6 +1049,11 @@ class Desk : public IOwnshipProvider {
   app::HintText map_hint_;
   std::string tool_tip_;
   std::unique_ptr<RoutePlanner> planner_;
+  RouteKeyModel route_key_;
+  /// The base map style the key's legend comes from, and what it was read from.
+  std::shared_ptr<const MapLibreStyleEngine> key_style_;
+  std::string key_style_path_;
+  uint64_t key_style_gen_ = 0;
   FeedReceivers feed_receivers_;  ///< before `moving_maps_`, which subscribe to it
   std::vector<std::unique_ptr<MovingMapDriver>> moving_maps_;  ///< one per open moving map
   OwnshipState ownship_;
@@ -887,6 +1067,7 @@ class Desk : public IOwnshipProvider {
   uint64_t elevation_gen_ = 0;  ///< bumped whenever `pointer_elevation_` is reopened
   bool profile_open_ = false;
   bool layers_shown_ = false;
+  bool route_key_shown_ = false;
   std::weak_ptr<Overlay> profile_route_;
   std::string profile_key_;  ///< what the chart was last sampled from
   std::string profile_title_;

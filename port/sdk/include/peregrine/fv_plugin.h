@@ -64,7 +64,7 @@ extern "C" {
 #endif
 
 #define FV_PLUGIN_API_MAJOR 2
-#define FV_PLUGIN_API_MINOR 0
+#define FV_PLUGIN_API_MINOR 2
 
 #if defined(_WIN32)
 #define FV_PLUGIN_EXPORT __declspec(dllexport)
@@ -170,7 +170,13 @@ typedef struct fv_view {
   /** FV_OK, or FV_ERR_NOT_PROJECTABLE for a point with no image in the projection. */
   int (*geo_to_screen)(const struct fv_view* view, fv_geo_point p, double* x, double* y);
   int (*screen_to_geo)(const struct fv_view* view, double x, double y, fv_geo_point* out);
+  /** FV_VIEW_* bits; API 2.1. Check with FV_HAS_FIELD(view, fv_view, flags). */
+  uint32_t flags;
 } fv_view;
+
+/** The view is an inset (the magnifier), not the main map: draw as usual, but do not
+ *  keep it as the view later clicks are measured against. */
+#define FV_VIEW_INSET 0x1u
 
 /* MARK: Drawing */
 
@@ -324,6 +330,9 @@ typedef struct fv_info {
   void (*row)(const struct fv_info* i, const char* section, const char* key, const char* value);
   /** "Edit Rings…": the context menu item that puts the overlay in its editor. */
   void (*edit_label)(const struct fv_info* i, const char* label);
+  /** The entry's name on the map's Get Info menu for this item; the overlay's
+   *  name when unset. API 2.2. Check with FV_HAS_FIELD(info, fv_info, source). */
+  void (*source)(const struct fv_info* i, const char* name);
 } fv_info;
 
 /** The candidates `snap_to` appends to. Valid for the duration of the call. */

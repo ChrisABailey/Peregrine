@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -24,6 +25,7 @@
 
 #include "fv_map_enums.h"
 #include "fvkit/log.h"
+#include "fvkit/formats/frame_metadata.h"
 #include "fvkit/formats/scan_interrupt.h"
 
 namespace fs = std::filesystem;
@@ -959,6 +961,169 @@ bool GeoTiffDemSource::SampleGrid(const GeoRect& bounds, int width, int height, 
     }
   }
   return true;
+}
+
+// MARK: Header metadata
+
+namespace {
+
+/// A number in the shortest form that keeps its value ("0.5", "12", "1e-05").
+std::string Num(double v) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.10g", v);
+  return buf;
+}
+
+const char* CompressionName(int c) {
+  switch (c) {
+    case COMPRESSION_NONE: return "None";
+    case COMPRESSION_CCITTRLE: return "CCITT RLE";
+    case COMPRESSION_CCITTFAX3: return "CCITT Group 3";
+    case COMPRESSION_CCITTFAX4: return "CCITT Group 4";
+    case COMPRESSION_LZW: return "LZW";
+    case COMPRESSION_OJPEG: return "JPEG (old-style)";
+    case COMPRESSION_JPEG: return "JPEG";
+    case COMPRESSION_ADOBE_DEFLATE: return "Deflate";
+    case COMPRESSION_DEFLATE: return "Deflate (PKZIP)";
+    case COMPRESSION_PACKBITS: return "PackBits";
+    case 50000: return "Zstandard";
+    case 50001: return "WebP";
+    case 34887: return "LERC";
+    default: return nullptr;
+  }
+}
+
+const char* PhotometricName(int p) {
+  switch (p) {
+    case PHOTOMETRIC_MINISWHITE: return "Min is white";
+    case PHOTOMETRIC_MINISBLACK: return "Min is black";
+    case PHOTOMETRIC_RGB: return "RGB";
+    case PHOTOMETRIC_PALETTE: return "Palette";
+    case PHOTOMETRIC_MASK: return "Transparency mask";
+    case PHOTOMETRIC_SEPARATED: return "Separated (CMYK)";
+    case PHOTOMETRIC_YCBCR: return "YCbCr";
+    case PHOTOMETRIC_CIELAB: return "CIE L*a*b*";
+    default: return nullptr;
+  }
+}
+
+/// `code` with its name when one is known: "LZW (5)", else "5".
+std::string Named(int code, const char* name) {
+  return name ? std::string(name) + " (" + std::to_string(code) + ")" : std::to_string(code);
+}
+
+/// A GeoKey code: "4326", "user-defined (32767)" or "undefined (0)".
+std::string KeyCode(int code) {
+  if (code == kUserDefined) return "user-defined (32767)";
+  if (code == 0) return "undefined (0)";
+  return std::to_string(code);
+}
+
+std::string UnitName(int code) {
+  switch (code) {
+    case 9001: return "metre (9001)";
+    case 9002: return "foot (9002)";
+    case 9003: return "US survey foot (9003)";
+    case 9101: return "radian (9101)";
+    case 9102: return "degree (9102)";
+    case 9103: return "arc-minute (9103)";
+    case 9104: return "arc-second (9104)";
+    default: return KeyCode(code);
+  }
+}
+
+}  // namespace
+
+Status DescribeGeoTiffFrame(const std::string& path, std::vector<FrameMetadataRow>* out) {
+  if (out == nullptr) return Status::Error(kInvalidArg, "out is null");
+  out->clear();
+  TIFF* tif = OpenTiff(path);
+  if (tif == nullptr) return Status::Error(kIoError, "cannot open TIFF " + path);
+  auto add = [out](const char* key, std::string value) {
+    if (!value.empty()) out->push_back(FrameMetadataRow{key, std::move(value)});
+  };
+
+  uint32_t w = 0, h = 0;
+  TIFFGetField(tif, TIFFTAG_IMAGEWIDTH, &w);
+  TIFFGetField(tif, TIFFTAG_IMAGELENGTH, &h);
+  add("Width", std::to_string(w) + " px");
+  add("Height", std::to_string(h) + " px");
+  uint16_t bps = 0, spp = 0, comp = 0, photo = 0, planar = 0, fmt = 0;
+  TIFFGetFieldDefaulted(tif, TIFFTAG_BITSPERSAMPLE, &bps);
+  TIFFGetFieldDefaulted(tif, TIFFTAG_SAMPLESPERPIXEL, &spp);
+  TIFFGetFieldDefaulted(tif, TIFFTAG_SAMPLEFORMAT, &fmt);
+  add("Bits per sample", std::to_string(bps));
+  add("Samples per pixel", std::to_string(spp));
+  add("Sample format", fmt == SAMPLEFORMAT_IEEEFP ? "Floating point"
+                       : fmt == SAMPLEFORMAT_INT ? "Signed integer" : "Unsigned integer");
+  if (TIFFGetFieldDefaulted(tif, TIFFTAG_COMPRESSION, &comp))
+    add("Compression", Named(comp, CompressionName(comp)));
+  if (TIFFGetField(tif, TIFFTAG_PHOTOMETRIC, &photo))
+    add("Photometric", Named(photo, PhotometricName(photo)));
+  if (TIFFGetFieldDefaulted(tif, TIFFTAG_PLANARCONFIG, &planar))
+    add("Planar configuration", planar == PLANARCONFIG_SEPARATE ? "Separate planes" : "Contiguous");
+  if (TIFFIsTiled(tif)) {
+    uint32_t tw = 0, th = 0;
+    TIFFGetField(tif, TIFFTAG_TILEWIDTH, &tw);
+    TIFFGetField(tif, TIFFTAG_TILELENGTH, &th);
+    add("Layout", "Tiled, " + std::to_string(tw) + " x " + std::to_string(th));
+  } else {
+    uint32_t rps = 0;
+    TIFFGetFieldDefaulted(tif, TIFFTAG_ROWSPERSTRIP, &rps);
+    const uint32_t rows = std::min(rps, h);
+    add("Layout", "Striped, " + std::to_string(rows) + (rows == 1 ? " row" : " rows") + " per strip");
+  }
+  const tdir_t dirs = TIFFNumberOfDirectories(tif);
+  if (dirs > 1) add("Directories", std::to_string(dirs));
+  const struct { ttag_t tag; const char* key; } kText[] = {
+      {TIFFTAG_SOFTWARE, "Software"},       {TIFFTAG_DATETIME, "Date/time"},
+      {TIFFTAG_IMAGEDESCRIPTION, "Description"}, {TIFFTAG_ARTIST, "Artist"},
+      {TIFFTAG_COPYRIGHT, "Copyright"}};
+  for (const auto& t : kText) {
+    const char* v = nullptr;
+    if (TIFFGetField(tif, t.tag, &v) && v != nullptr) add(t.key, v);
+  }
+
+  const GeoKeys k = ReadGeoKeys(tif);
+  auto key_short = [&k](int key, int* v) {
+    auto it = k.shorts.find(key);
+    if (it == k.shorts.end()) return false;
+    *v = it->second;
+    return true;
+  };
+  auto key_ascii = [&k](int key) {
+    auto it = k.ascii.find(key);
+    return it == k.ascii.end() ? std::string() : it->second;
+  };
+  int v = 0;
+  if (key_short(kKeyModelType, &v))
+    add("Model type", Named(v, v == 1 ? "Projected" : v == 2 ? "Geographic"
+                              : v == 3 ? "Geocentric" : nullptr));
+  if (key_short(kKeyRasterType, &v))
+    add("Raster type", Named(v, v == 1 ? "Pixel is area" : v == 2 ? "Pixel is point" : nullptr));
+  if (key_short(kKeyGeographicType, &v)) add("Geographic CS", KeyCode(v));
+  if (key_short(kKeyGeodeticDatum, &v)) add("Datum", KeyCode(v));
+  if (key_short(kKeyGeogAngularUnits, &v)) add("Angular units", UnitName(v));
+  if (key_short(kKeyProjectedCSType, &v)) add("Projected CS", KeyCode(v));
+  if (key_short(kKeyProjection, &v)) add("Projection", KeyCode(v));
+  if (key_short(kKeyProjLinearUnits, &v)) add("Linear units", UnitName(v));
+  if (key_short(kKeyVerticalUnits, &v)) add("Vertical units", UnitName(v));
+  add("GT citation", key_ascii(kKeyCitation));
+  add("Geographic citation", key_ascii(kKeyGeogCitation));
+  add("Projected citation", key_ascii(kKeyPcsCitation));
+
+  uint16_t n = 0;
+  double* d = nullptr;
+  if (TIFFGetField(tif, kTagPixelScale, &n, &d) && n >= 2)
+    add("Pixel scale", Num(d[0]) + " x " + Num(d[1]));
+  if (TIFFGetField(tif, kTagTiepoint, &n, &d) && n >= 6)
+    add("Tiepoint", "(" + Num(d[0]) + ", " + Num(d[1]) + ") -> (" + Num(d[3]) + ", " +
+                        Num(d[4]) + ")");
+  if (TIFFGetField(tif, kTagTransformation, &n, &d) && n >= 16) add("Model transformation", "present");
+  const char* nodata = nullptr;
+  if (TIFFGetField(tif, kTagGdalNodata, &nodata) && nodata != nullptr) add("No-data value", nodata);
+  TIFFClose(tif);
+  return Status::Ok();
 }
 
 }  // namespace fv

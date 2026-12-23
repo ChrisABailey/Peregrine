@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "name": "Atlanta",
+  "id": "org.peregrine.pack.atlanta",
+  "bounds": [-84.61, 33.67, -84.25, 33.97],
+  "tiles": {"source": "../../../../testdata/OSM/mbtiles/us-south.mbtiles"},
+  "graph": {
+    "source": "../../../../testdata/OSM/atlanta.osm.pbf",
+    "elevation": ["../../../../testdata/lidar", "../../../../testdata/dted"]
+  },
+  "points": [{"source": "../Data/atlanta.fvpoints"}],
+  "styles": {
+    "light": "../../../Osm/styles/osm-bike-style.json",
+    "dark": "../../../Osm/styles/osm-bike-style-dark.json"
+  },
+  "rules": "../../../Routing/rules/bike-weights-city.json",
+  "ini": {"set": {"search.initial_text": "Peach", "routing.pick_radius_m": 30,
+                  "wind.lat": 33.749, "wind.lon": -84.388}}
+}

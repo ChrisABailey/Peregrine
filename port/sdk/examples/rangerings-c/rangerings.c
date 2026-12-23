@@ -245,6 +245,9 @@ static int rings_item_info(void* self, const fv_view* view, double x, double y,
   char value[64];
   if (!rings_hit_test(self, view, x, y, tolerance_px, &hit)) return 0;
   info->title(info, "Range Rings");
+  /* The menu entry names what was clicked; an older host has no source call. */
+  if (FV_HAS_FIELD(info, fv_info, source))
+    info->source(info, hit.feature > 0 ? "Range Ring" : "Ring Centre");
   if (hit.feature > 0) {
     snprintf(value, sizeof value, "%d", (int)hit.feature);
     info->row(info, "Ring", "Number", value);

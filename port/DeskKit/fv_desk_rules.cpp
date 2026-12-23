@@ -209,6 +209,20 @@ Status Desk::SetRuleShown(size_t layer_row, size_t rule_row, bool shown) {
   return s.ok() ? rules_.SetShown(o, rule_row, shown) : s;
 }
 
+Status Desk::SetSublayerShown(size_t layer_row, size_t sub, bool shown) {
+  std::shared_ptr<Overlay> o;
+  Status s = layers_.At(layer_row, &o);
+  if (!s.ok()) return s;
+  app::Sublayers* tree = o->AsSublayers();
+  if (tree == nullptr) return Status::Error(kUnsupported, "layer '" + o->Name() + "' has no sublayers");
+  const std::vector<SublayerRow> rows = FlattenSublayers(tree->SublayerTree());
+  if (sub >= rows.size()) return Status::Error(kInvalidArg, "no sublayer row " + std::to_string(sub));
+  tree->SetSublayersShown(rows[sub].leaves, shown);
+  ++layers_generation_;
+  shell_.RequestInvalidate();
+  return Status::Ok();
+}
+
 Status Desk::MoveRule(size_t layer_row, size_t from, size_t to) {
   std::shared_ptr<FeatureOverlay> o;
   Status s = RuleLayer(layer_row, &o);

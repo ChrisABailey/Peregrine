@@ -155,7 +155,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Datum tables and OSM style sheets, which DeskKit finds through\n# DeskHost::SetAppDataDir(Bundle.main.resourcePath).\nset -e\nROOT=\"$PROJECT_DIR/../../..\"\nDEST=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$DEST/geotrans\" \"$DEST/osm-styles\"\nfor f in ellips.dat 3_param.dat 7_param.dat egm96.grd; do\n  cp \"$ROOT/fvw_core/PdfLib/sdk/lib/$f\" \"$DEST/geotrans/\"\ndone\nrsync -a --delete --exclude style-readme.md \"$ROOT/port/Osm/styles/\" \"$DEST/osm-styles/\"\n# Packages shipped with Peregrine, staged by CMake (osm_overlay_package).\nmkdir -p \"$DEST/packages\"\nif [ -d \"$ROOT/build/packages\" ]; then\n  rsync -a --delete \"$ROOT/build/packages/\" \"$DEST/packages/\"\n  find \"$DEST/packages\" -name '*.dylib' -exec codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" {} \\;\nelse\n  echo \"warning: build/packages is missing; cmake --build build -j --target osm_overlay_package\"\nfi\n";
+			shellScript = "# Datum tables and OSM style sheets, which DeskKit finds through\n# DeskHost::SetAppDataDir(Bundle.main.resourcePath).\nset -e\nROOT=\"$PROJECT_DIR/../../..\"\nDEST=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$DEST/geotrans\" \"$DEST/osm-styles\"\nfor f in ellips.dat 3_param.dat 7_param.dat egm96.grd; do\n  cp \"$ROOT/fvw_core/PdfLib/sdk/lib/$f\" \"$DEST/geotrans/\"\ndone\nrsync -a --delete --exclude style-readme.md \"$ROOT/port/Osm/styles/\" \"$DEST/osm-styles/\"\n# What a Pippin pack is built from when its job names none (DeskHost::EnablePackBuilder).\nmkdir -p \"$DEST/pack-builder/fonts\"\ncp \"$ROOT/port/apps/Pippin/pippin.ini\" \"$ROOT/port/apps/Pippin/pippin-ini.schema.json\" \"$ROOT/port/Routing/rules/bike-weights-city.json\" \"$ROOT/port/Osm/config-peregrine.json\" \"$ROOT/port/Osm/process-peregrine.lua\" \"$DEST/pack-builder/\"\ncp \"$ROOT/port/apps/Pippin/fonts/DejaVuSans.ttf\" \"$ROOT/port/apps/Pippin/fonts/LICENSE_DEJAVU\" \"$DEST/pack-builder/fonts/\"\nif [ -d \"$ROOT/testdata/GeoSymbol/makiPng\" ]; then\n  rsync -a --delete \"$ROOT/testdata/GeoSymbol/makiPng/\" \"$DEST/pack-builder/maki/\"\nfi\n# Packages shipped with Peregrine, staged by CMake (osm_overlay_package).\nmkdir -p \"$DEST/packages\"\nif [ -d \"$ROOT/build/packages\" ]; then\n  rsync -a --delete \"$ROOT/build/packages/\" \"$DEST/packages/\"\n  find \"$DEST/packages\" -name '*.dylib' -exec codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" {} \\;\nelse\n  echo \"warning: build/packages is missing; cmake --build build -j --target osm_overlay_package\"\nfi\n";
 		};
 		A1000000000000000000C006 /* Embed the Peregrine core */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -246,7 +246,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../../../build/port/sdk";
-				MARKETING_VERSION = 0.1;
+				MARKETING_VERSION = 0.1.108;
 				OTHER_LDFLAGS = (
 					"-lperegrine_core",
 					"-lsqlite3",
@@ -278,7 +278,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../../../build/port/sdk";
-				MARKETING_VERSION = 0.1;
+				MARKETING_VERSION = 0.1.108;
 				OTHER_LDFLAGS = (
 					"-lperegrine_core",
 					"-lsqlite3",

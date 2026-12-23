@@ -245,7 +245,12 @@ struct InfoRow {
 
 /// What Get Info shows about one item on the map, and how to edit it.
 struct ItemInfoSheet {
+  /// The item's own name, shown in the Get Info window.
   std::string title;
+  /// The name of this item's entry on the map's Get Info menu. `InfoAt` may
+  /// choose it per item (a line and an area can differ); empty gives the
+  /// overlay's own name.
+  std::string source;
   /// In order; a row whose section differs from the one before starts a new section.
   std::vector<InfoRow> rows;
   /// "Edit Point…", "Edit Route…": the context menu item that puts the
@@ -264,6 +269,33 @@ class ItemInfo {
   /// The topmost item within `tolerance_px` of `p`; nullopt when there is none.
   virtual std::optional<ItemInfoSheet> InfoAt(const MapProjection& proj, PixelPoint p,
                                               double tolerance_px) = 0;
+};
+
+// ---------------------------------------------------------------------------
+// Sublayers — a tree of check-box rows the layer manager lists under the layer
+// ---------------------------------------------------------------------------
+
+/// One row of an overlay's sublayer tree. A row with children shows the state
+/// of its leaves (on, off or mixed); its own `shown` is not read.
+struct SublayerNode {
+  std::string id;      ///< unique within the overlay
+  std::string label;
+  std::string detail;  ///< secondary text after the label ("12 files"); may be empty
+  bool shown = true;
+  std::vector<SublayerNode> children;
+};
+
+/// An overlay whose content splits into parts the user shows and hides one by
+/// one: map coverage by product and scale, say. Called on the UI thread.
+class Sublayers {
+ public:
+  virtual ~Sublayers() = default;
+  /// The tree, top rows first. It may change between calls; the overlay calls
+  /// `OverlayHost::SublayersChanged` when it does.
+  virtual std::vector<SublayerNode> SublayerTree() = 0;
+  /// Shows or hides the leaves `ids`. The layer manager passes every leaf
+  /// under a row whose check box was clicked. Unknown ids are ignored.
+  virtual void SetSublayersShown(const std::vector<std::string>& ids, bool shown) = 0;
 };
 
 // ---------------------------------------------------------------------------

@@ -11,8 +11,8 @@ See COPYING.LESSER and NOTICE.md for the full licensing picture.
 browser map is styled with. It reads a **declared subset** of it, and this document is that
 declaration.
 
-The reference style in this directory, `peregrine-osm.json`, is written entirely within the
-subset and is the worked example for everything below.
+The reference style in this directory, `osm-bike-style.json` (the default in Peregrine and
+Bike ATL), is written entirely within the subset and is the worked example for everything below.
 
 `peregrine-osm-overlay.json` beside it is the same style rewritten for drawing OSM **over another
 map** rather than as the base map. Two differences and nothing else: it declares no `background`
@@ -21,12 +21,12 @@ is a canvas clear; and it drops the opaque ground fills (landcover, landuse, par
 down to `fill-opacity` 0.35 and leaves buildings as an outline — a `fill` layer with a
 `fill-outline-color` and no `fill-color` draws its edge and no brush.
 
-`kiawah-trails.json` is Pippin's base map: bike network first, walking second, golf courses
+`osm-beach-style.json` is Bike Kiawah's base map: bike network first, walking second, golf courses
 drawn down to tees and bunkers. It reads the extra golf, crossing and boardwalk attributes the
 peregrine tilemaker profile writes, and degrades to tag heuristics on tiles without them.
 
-`atlanta-streets.json` is Pippin's base map for a city grid. Each road's casing is coloured by
-riding comfort — trail, signed route, quiet, moderate, busy, avoid, no bicycles — from `class`
+`atlanta-streets.json` is an alternative base map for a city grid; no pack uses it by default.
+Each road's casing is coloured by riding comfort — trail, signed route, quiet, moderate, busy, avoid, no bicycles — from `class`
 and `bicycle`, the only riding signals the tiles carry. Interstates are drawn as indigo
 landmarks from z5, and state lines, state names and ranked city names fill the low zooms.
 Sidewalks, parking lots and lodging wait for close zooms. On-road provision comes from the

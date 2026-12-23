@@ -9,6 +9,7 @@
 
 add_library(fv_viewkit STATIC
   fv_view_ladder.cpp
+  fv_view_lens.cpp
   fv_view_map_view.cpp
   fv_view_scheduler.cpp
   fv_view_viewport.cpp
@@ -21,6 +22,7 @@ target_compile_features(fv_viewkit PUBLIC cxx_std_17)
 if(FVW_BUILD_TESTS)
   add_executable(fv_viewkit_test
     test/ladder_test.cpp
+    test/lens_test.cpp
     test/map_view_test.cpp
     test/scheduler_test.cpp
     test/viewport_test.cpp

@@ -54,8 +54,9 @@ ROOT_DOCS = {"port/COPYING": "COPYING",
 # the document the App Store listing links to and has no upstream original, so
 # a closure diff would propose deleting it on every sync. CLAUDE.md is the
 # instructions for sessions working in the destination (port/linux-plan.md).
+# .clangd names the destination's own build directories; FVW keeps its own.
 DEST_OWNED = {"README.md", "CMakeLists.txt", ".gitignore", "PrivacyPolicy.md",
-              "CLAUDE.md"}
+              "CLAUDE.md", ".clangd"}
 
 # Same, but whole subtrees: the README's screenshots are authored downstream and
 # have no upstream original, so a strict closure diff would propose deleting
@@ -165,7 +166,7 @@ def port_extras(repo):
     The rule is GIT-TRACKED, not an extension whitelist. A whitelist of source
     suffixes was what shipped 2026-08-14: it carried every .cpp and .md and
     silently left behind the DATA the port keeps in its own tree — the three
-    `port/families/*.json`, `port/Routing/rules/route-weights.json`, and
+    `port/families/*.json`, `port/Routing/rules/bike-weights-beach.json`, and
     `peregrine.ini.sample` — so the published clone built and then failed 21
     tests that pass here. Tracked-ness is also what keeps local experiments
     out: a scratch style .json or a hand-made .fvrte sitting untracked under

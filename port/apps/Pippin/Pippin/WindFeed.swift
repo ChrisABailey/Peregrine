@@ -107,7 +107,7 @@ final class WindFeed: ObservableObject {
 
     private var cacheURL: URL? {
         guard let settings else { return nil }
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        return DocumentFolder.caches?
             .appendingPathComponent("wind-\(Self.pointText(settings)).json")
     }
 }

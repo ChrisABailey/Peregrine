@@ -112,6 +112,7 @@ std::string SearchStatusLine(const std::vector<DeskSearchRow>& rows, const DeskS
   if (!rows.empty() && rows.front().group == SearchGroup::kLocation) return "Coordinate";
   std::string line = rows.empty() ? "Nothing found"
                                   : std::to_string(rows.size()) + (rows.size() == 1 ? " result" : " results");
+  if (notes.house_number_dropped) line += " \xC2\xB7 " + std::string(app::kHouseNumberDroppedNote);
   if (!notes.roads_error.empty()) line += " \xC2\xB7 road network: " + notes.roads_error;
   if (!notes.map_error.empty()) line += " \xC2\xB7 map: " + notes.map_error;
   if (notes.map_is_raster) line += " \xC2\xB7 the map on screen is not a vector map";
@@ -142,8 +143,25 @@ std::vector<DeskSearchRow> DeskSearch::Search(const DeskSearchInput& in) {
     return out;
   }
 
+  out = SearchText(in, in.text);
+  std::string rest;
+  if (out.empty() && in.house_number_fallback && app::SplitLeadingHouseNumber(in.text, &rest)) {
+    const DeskSearchNotes first = notes_;
+    out = SearchText(in, rest);
+    if (out.empty()) {
+      notes_ = first;
+    } else {
+      notes_.house_number_dropped = true;
+      for (DeskSearchRow& row : out) row.house_number_dropped = true;
+    }
+  }
+  return out;
+}
+
+std::vector<DeskSearchRow> DeskSearch::SearchText(const DeskSearchInput& in, const std::string& text) {
+  std::vector<DeskSearchRow> out;
   app::SearchQuery q;
-  q.text = in.text;
+  q.text = text;
   q.near = in.near;
   q.max_results = in.max_results;
 

@@ -10,12 +10,16 @@
 #include "fvkit/formats/cadrg.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <cstring>
 
 #include "fv_compat.h"       // BOOL/FALSE etc. for the decoder headers
 #include "fv_cstring.h"      // CString (RPFRenderer signatures)
 #include "fv_cadrg_frame.h"  // fv::CadrgFrame (port/CadrgMapServer)
 #include "imgdisp.h"         // RPFRenderer (port/CadrgDecoder)
+#include "cdb_base.h"        // nitf_rpf_file (NITF + RPF header parse)
+#include "fvkit/formats/frame_metadata.h"
 
 namespace fv {
 
@@ -159,5 +163,123 @@ std::shared_ptr<CadrgRasterSource> CadrgFrameCache::Get(const std::string& path,
 }
 
 size_t CadrgFrameCache::Size() const { return entries_.size(); }
+
+// ---------------------------------------------------------------------------
+// Header metadata
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Leading and trailing blanks removed.
+std::string Trim(const std::string& v) {
+  const size_t b = v.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) return std::string();
+  return v.substr(b, v.find_last_not_of(" \t\r\n") - b + 1);
+}
+
+/// "1:5,000,000".
+std::string ScaleText(double denom) {
+  std::string digits = std::to_string((long long)(denom + 0.5));
+  for (int i = (int)digits.size() - 3; i > 0; i -= 3) digits.insert((size_t)i, ",");
+  return "1:" + digits;
+}
+
+/// A one-letter classification code with its name.
+std::string ClassificationText(const std::string& v) {
+  if (v.empty()) return v;
+  const char c = (char)std::toupper((unsigned char)v[0]);
+  const char* name = c == 'U' ? "Unclassified" : c == 'C' ? "Confidential"
+                   : c == 'S' ? "Secret" : c == 'R' ? "Restricted" : c == 'T' ? "Top Secret"
+                   : nullptr;
+  return name ? std::string(name) + " (" + v + ")" : v;
+}
+
+/// NITF image subheader date (IDATIM) of the first image. The file header
+/// length HL sits at byte 354 in both NITF 2.0 and 2.1, 40 bytes later when
+/// a 2.0 header carries a downgrade event (FSDWNG 999998).
+std::string ImageDate(FILE* fp, bool downgrade_event) {
+  char hl[7] = {0};
+  if (std::fseek(fp, 354 + (downgrade_event ? 40 : 0), SEEK_SET) != 0) return std::string();
+  if (std::fread(hl, 1, 6, fp) != 6) return std::string();
+  const long header_len = std::strtol(hl, nullptr, 10);
+  char im[27] = {0};
+  if (header_len <= 0 || std::fseek(fp, header_len, SEEK_SET) != 0) return std::string();
+  if (std::fread(im, 1, 26, fp) != 26 || std::strncmp(im, "IM", 2) != 0) return std::string();
+  std::string date(im + 12, 14);
+  // Some producers leave the field binary zero.
+  for (char c : date)
+    if (!std::isprint((unsigned char)c)) return std::string();
+  return Trim(date);
+}
+
+}  // namespace
+
+Status DescribeCadrgFrame(const std::string& path, std::vector<FrameMetadataRow>* out) {
+  if (out == nullptr) return Status::Error(kInvalidArg, "out is null");
+  out->clear();
+  auto add = [out](const char* key, std::string value) {
+    value = Trim(value);
+    if (!value.empty()) out->push_back(FrameMetadataRow{key, std::move(value)});
+  };
+
+  CadrgFrameProperties props;
+  fv::CadrgFrame frame;
+  const bool named = frame.GetFrameProperties(path, &props) && props.supported;
+
+  FILE* fp = std::fopen(path.c_str(), "rb");
+  if (fp == nullptr) return Status::Error(kIoError, "cannot open " + path);
+  nitf_rpf_file file;
+  if (file.read_header(fp) != SUCCESS) {
+    std::fclose(fp);
+    return Status::Error(kUnsupported, "no NITF/RPF header in " + path);
+  }
+  const NTF_file_header* nitf = file.get_nitf_hdr();
+  const RPF_header_section_excluding_endianness* rpf = file.get_hdr();
+  const bool wrapped = std::strncmp(nitf->m_file_type_and_version, "NITF", 4) == 0;
+  std::string image_date;
+  if (wrapped) {
+    add("NITF version", nitf->m_file_type_and_version);
+    add("Producer", nitf->m_originating_station_id);
+    add("File date", nitf->m_file_date_and_time);
+    add("Title", nitf->m_file_title);
+    image_date = ImageDate(fp, std::strcmp(nitf->m_file_security_downgrade, "999998") == 0);
+  }
+  std::fclose(fp);
+  add("Image date", image_date);
+  add("RPF file name", (const char*)rpf->m_file_name);
+  add("Specification", (const char*)rpf->m_governing_specification_number);
+  add("Specification date", (const char*)rpf->m_governing_specification_date);
+  add("Security", ClassificationText(Trim((const char*)rpf->m_security_classification)));
+  add("Security country", (const char*)rpf->m_security_country_international_code);
+  add("Release marking", (const char*)rpf->m_security_release_marking);
+
+  if (named) {
+    std::string series = props.series_name;
+    if (!props.series_code.empty())
+      series += series.empty() ? props.series_code : " (" + props.series_code + ")";
+    add("Data series", series);
+    if (props.scale_denom > 0) add("Scale", ScaleText(props.scale_denom));
+    const size_t slash = path.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (name.size() == 12) {
+      std::string zone(1, (char)std::toupper((unsigned char)name[11]));
+      if (props.is_polar) zone += " (polar)";
+      add("Zone", zone);
+      // CADRG names are fffffvvp.ssz: frame, version (edition), producer code.
+      if (std::tolower((unsigned char)name[9]) != 'i') {
+        add("Edition", name.substr(5, 2));
+        add("Producer code", name.substr(7, 1));
+      }
+    }
+    if (props.frame_number >= 0) add("Frame number", std::to_string(props.frame_number));
+  }
+  CadrgFileCoverage cov;
+  if (ReadCadrgFileCoverage(path, &cov) && cov.ns_resolution > 0) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.2f m x %.2f m", cov.ns_resolution, cov.ew_resolution);
+    add("Resolution (N-S x E-W)", buf);
+  }
+  return Status::Ok();
+}
 
 }  // namespace fv

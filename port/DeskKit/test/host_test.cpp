@@ -14,6 +14,7 @@
 #include <algorithm>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -27,10 +28,12 @@
 #include "fv_desk_query.h"
 #include "fv_desk_layer_properties.h"
 #include "fv_desk_user_settings.h"
+#include "fv_desk_vector_map.h"
 #include "fvkit/catalog/catalog.h"
 #include "fvkit/formats/dted.h"
 #include "fvkit/formats/dted_shaded.h"
 #include "fvkit/formats/registry.h"
+#include "fv_road_graph.h"
 #include "fv_route_overlay.h"
 #include "scratch.h"
 #include "stub_formats.h"
@@ -342,11 +345,13 @@ TEST(DeskHost, MenusFlattenInPreorderWithShortcuts) {
     EXPECT_NE(e.id, "map.zoom_out");
     EXPECT_NE(e.id, "map.recenter");
   }
-  // The layers toggle, a gap, then the editor modes.
+  // The layers and magnifier toggles, a gap, then the editor modes.
   EXPECT_EQ(h->ToolbarEntryAt(0).id, "overlay.layers_panel");
-  EXPECT_EQ(h->ToolbarEntryAt(1).kind, fv::desk::kMenuSeparator);
-  EXPECT_EQ(h->ToolbarEntryAt(2).id.rfind("editor.mode.", 0), 0u);
-  EXPECT_TRUE(h->ToolbarEntryAt(2).checkable);
+  EXPECT_EQ(h->ToolbarEntryAt(1).id, "map.magnifier");
+  EXPECT_TRUE(h->ToolbarEntryAt(1).checkable);
+  EXPECT_EQ(h->ToolbarEntryAt(2).kind, fv::desk::kMenuSeparator);
+  EXPECT_EQ(h->ToolbarEntryAt(3).id.rfind("editor.mode.", 0), 0u);
+  EXPECT_TRUE(h->ToolbarEntryAt(3).checkable);
   for (int i = 0; i < h->MenuEntryCount(); ++i) {
     const HostMenuEntry e = h->MenuEntryAt(i);
     if (e.id.rfind("map.projection.", 0) == 0) EXPECT_TRUE(e.checkable) << e.id;
@@ -460,6 +465,35 @@ TEST(DeskHost, TheEncPageImportsAFolderThroughItsButton) {
   EXPECT_EQ(notice.rfind("SC: 1 cell, 0 updates applied\n", 0), 0u) << notice;
   EXPECT_TRUE(std::filesystem::exists(dir.Path("charts/enc/SC/US4SC1BO/US4SC1BO.000")));
   h->SetRequestHandler(nullptr, nullptr);
+}
+
+TEST_F(DeskHostStub, TheOsmPageReloadButtonRunsThroughSetOptionValue) {
+  Scratch dir;
+  const std::string style = dir.Path("style.json");
+  std::ofstream(style) << R"({"version":8,"name":"t","layers":[]})";
+  HostRef h;
+  ASSERT_EQ(h->LoadSettings(dir.Path("user-settings.json")), "");
+  ASSERT_EQ(h->Execute("map.options"), "");
+  ASSERT_EQ(h->TakeOptionsRequest(), fv::desk::kOptionsMap);
+  const int kind = fv::desk::kOptionsMap;
+  const int page = PageWith(h.host, kind, "osm.reload_style");
+  ASSERT_GE(page, 0);
+  ASSERT_EQ(h->SetOptionValue(kind, page, "osm.style", style), "");
+  ASSERT_EQ(h->ApplyOptions(kind), "");
+  EXPECT_EQ(std::string(h->OptionsFieldAt(kind, page, 0).key), "osm.style");
+  const fv::desk::HostOptionsField reload = h->OptionsFieldAt(kind, page, 1);
+  EXPECT_EQ(std::string(reload.key), "osm.reload_style");
+  EXPECT_EQ(reload.type, fv::desk::kFieldAction);
+  EXPECT_EQ(std::string(reload.label), "Reload");
+
+  EXPECT_EQ(h->SetOptionValue(kind, page, "osm.reload_style", ""), "");
+  EXPECT_FALSE(h->OptionsDirty(kind));
+  std::ofstream(style) << "not json";
+  const std::string error = h->SetOptionValue(kind, page, "osm.reload_style", "");
+  EXPECT_NE(error.find("osm.style"), std::string::npos) << error;
+  EXPECT_FALSE(h->OptionsDirty(kind));
+  h->CloseOptions(kind);
+  fv::desk::SetVectorMapConfig(fv::desk::VectorMapConfig());
 }
 
 TEST_F(DeskHostStub, ACatalogBuildReportsProgressThroughTick) {
@@ -712,7 +746,7 @@ TEST_F(DeskHostDrawn, AMapOptionChangeRedrawsTheBaseMap) {
   ASSERT_EQ(h->Execute("map.options"), "");
   ASSERT_EQ(h->TakeOptionsRequest(), fv::desk::kOptionsMap);
   const int kind = fv::desk::kOptionsMap;
-  ASSERT_EQ(h->OptionsPageCount(kind), 5);
+  ASSERT_EQ(h->OptionsPageCount(kind), 6);
   EXPECT_EQ(std::string(h->OptionsPageTitle(kind, 0)), "Elevation");
   ASSERT_EQ(h->SetOptionValue(kind, 0, "elevation_bands_ft", "5000, 2500"), "");
   EXPECT_EQ(std::string(h->OptionsFieldAt(kind, 0, 0).value), "2500,5000");
@@ -1675,14 +1709,14 @@ TEST(DeskHost, MapMenuFlattensAndRunsGetInfoAndEditRoute) {
   ASSERT_EQ(h->Execute(route_mode), "");  // leaves the editor
   ASSERT_FALSE(h->IsChecked(route_mode));
 
-  EXPECT_EQ(h->OpenMapMenu(100, 95), 0);
+  EXPECT_EQ(h->OpenMapMenu(100, 95), 0);  // no base map drawn, so no base-map Get Info either
   const int n = h->OpenMapMenu(100, 50);
   ASSERT_GT(n, 0);
   int info = -1, edit = -1;
   for (int i = 0; i < n; ++i) {
     const fv::desk::HostMenuEntry e = h->MapMenuEntryAt(i);
     EXPECT_EQ(e.depth, 0);
-    if (e.label == "Get Info\u2026") info = i;
+    if (e.label == "Route Info\u2026") info = i;
     if (e.label == "Edit Route\u2026") edit = i;
   }
   ASSERT_GE(info, 0);
@@ -1705,4 +1739,265 @@ TEST(DeskHost, MapMenuFlattensAndRunsGetInfoAndEditRoute) {
   ASSERT_GT(h->OpenMapMenu(100, 50), edit);
   h->RunMapMenuEntry(edit);
   EXPECT_TRUE(h->IsChecked(route_mode));
+}
+
+namespace {
+
+/// The labels of the kept map menu, `depth` prefixed as that many '>'.
+std::vector<std::string> MapMenuLabels(DeskHost* h, int n) {
+  std::vector<std::string> out;
+  for (int i = 0; i < n; ++i) {
+    const HostMenuEntry e = h->MapMenuEntryAt(i);
+    if (e.kind == fv::desk::kMenuSeparator) continue;
+    out.push_back(std::string(static_cast<size_t>(e.depth), '>') + e.label);
+  }
+  return out;
+}
+
+/// The index of the kept map menu entry labelled `label`, or -1.
+int MapMenuIndex(DeskHost* h, int n, const std::string& label) {
+  for (int i = 0; i < n; ++i)
+    if (h->MapMenuEntryAt(i).label == label) return i;
+  return -1;
+}
+
+int32_t E7(double d) { return static_cast<int32_t>(std::lround(d * 1e7)); }
+
+/// A one-road graph on latitude 33 from 80.05 W to 79.95 W: "Ocean Course Dr",
+/// residential, both ways. Saved to `path`.
+void SaveOneRoadGraph(const std::string& path) {
+  using fv::routing::RoadArc;
+  fv::routing::RoadGraph g;
+  g.mutable_nodes() = {{E7(33.0), E7(-80.05), 11}, {E7(33.0), E7(-79.95), 12}};
+  g.mutable_names() = {"", "Ocean Course Dr"};
+  g.mutable_arc_begin() = {0, 1, 2};
+  RoadArc a;
+  a.klass = fv::routing::RoadClass::kResidential;
+  a.name = 1;
+  a.speed_kph = 40;
+  a.length_m = static_cast<float>(fv::routing::GreatCircleMeters(33.0, -80.05, 33.0, -79.95));
+  RoadArc fwd = a, rev = a;
+  fwd.target = 1;
+  fwd.flags = fv::routing::kArcForward | fv::routing::kArcBackward;
+  rev.target = 0;
+  rev.flags = fv::routing::kArcForward | fv::routing::kArcBackward | fv::routing::kArcGeomReversed;
+  g.mutable_arcs() = {fwd, rev};
+  g.Finalize();
+  ASSERT_TRUE(g.Save(path).ok());
+}
+
+}  // namespace
+
+TEST_F(DeskHostStub, TheBaseMapAloneIsOneItemNamedForTheMapType) {
+  Scratch dir;
+  const std::string path = MakeCatalog(dir);
+  HostRef h;
+  h->Resize(400, 300, 1.0, 0.25);
+  ASSERT_EQ(h->OpenCatalog(path), "");
+  h->GoTo(33, -80, 6e5);
+  Settle(h.host);
+  const int n = h->OpenMapMenu(200, 150);
+  EXPECT_EQ(MapMenuLabels(h.host, n), (std::vector<std::string>{"Raster Info\u2026"}));
+  ASSERT_EQ(n, 1);
+  h->RunMapMenuEntry(0);
+  ASSERT_TRUE(h->TakeItemInfoRequest());
+  ASSERT_GT(h->ItemInfoCount(), 0);
+  EXPECT_EQ(h->ItemInfoSection(0), "Location");
+  for (int i = 0; i < h->ItemInfoCount(); ++i)
+    EXPECT_NE(h->ItemInfoSection(i), "Road network") << h->ItemInfoKey(i);
+}
+
+TEST_F(DeskHostStub, ALoadedRoadGraphIsItsOwnSourceBetweenOverlaysAndTheBaseMap) {
+  Scratch dir;
+  EmptyIni ini(dir);
+  const std::string graph = dir.Path("one-road.fvroad");
+  SaveOneRoadGraph(graph);
+  const std::string path = MakeCatalog(dir);
+  fv::desk::UserSettings user;
+  user.Set("routing.graph", graph);
+  ASSERT_TRUE(user.Save(dir.Path("user-settings.json")).ok());
+  HostRef h;
+  ASSERT_EQ(h->LoadSettings(dir.Path("user-settings.json")), "");
+  h->Resize(400, 300, 1.0, 0.25);
+  ASSERT_EQ(h->OpenCatalog(path), "");
+  h->GoTo(33, -80, 6e5);
+  Settle(h.host);
+
+  // Configured but not loaded: a right click does not load the graph.
+  int n = h->OpenMapMenu(200, 150);
+  EXPECT_EQ(MapMenuLabels(h.host, n), (std::vector<std::string>{"Raster Info\u2026"}));
+
+  // A route along the road, then Follow Roads, which loads the graph.
+  const std::string route_mode = std::string("editor.mode.") + fv::RouteOverlay::kTypeId;
+  ASSERT_EQ(h->Execute(route_mode), "");
+  Settle(h.host);
+  ASSERT_TRUE(h->KeyDown('A', 'a', false, false, false, false));
+  h->PointerDown(150, 150);
+  h->PointerUp(150, 150);
+  h->PointerDown(250, 150);
+  h->PointerUp(250, 150);
+  ASSERT_TRUE(h->KeyDown('R', 'r', false, false, false, false));
+  ASSERT_EQ(h->Execute(route_mode), "");
+  Settle(h.host);
+
+  n = h->OpenMapMenu(200, 150);
+  const std::vector<std::string> labels = MapMenuLabels(h.host, n);
+  const std::vector<std::string> info(std::find(labels.begin(), labels.end(), "Get Info"),
+                                      labels.end());
+  EXPECT_EQ(info, (std::vector<std::string>{"Get Info", ">Route\u2026", ">Road Network\u2026",
+                                            ">Raster\u2026"}));
+  const int road = MapMenuIndex(h.host, n, "Road Network\u2026");
+  ASSERT_GE(road, 0);
+  h->RunMapMenuEntry(road);
+  ASSERT_TRUE(h->TakeItemInfoRequest());
+  EXPECT_EQ(h->ItemInfoTitle(), "Ocean Course Dr");
+  std::vector<std::string> rows;
+  for (int i = 0; i < h->ItemInfoCount(); ++i)
+    rows.push_back(h->ItemInfoSection(i) + "/" + h->ItemInfoKey(i) + "=" + h->ItemInfoValue(i));
+  ASSERT_GE(rows.size(), 3u);
+  EXPECT_EQ(rows[0].rfind("Location/Position=", 0), 0u) << rows[0];
+  EXPECT_EQ(rows[1], "Road network/Name=Ocean Course Dr");
+  EXPECT_EQ(rows[2], "Road network/Class=residential");
+  EXPECT_EQ(rows.back(), "Road network/Graph file=" + graph);
+
+  // Off the road: the graph has nothing within reach, so it takes no part.
+  n = h->OpenMapMenu(200, 40);
+  const std::vector<std::string> far = MapMenuLabels(h.host, n);
+  EXPECT_EQ(std::find(far.begin(), far.end(), "Road Network\u2026"), far.end());
+  EXPECT_EQ(std::find(far.begin(), far.end(), ">Road Network\u2026"), far.end());
+}
+
+// MARK: Magnifier
+
+namespace {
+
+/// Ticks until both workers are idle and the lens frame for the current view is shown.
+HostTick SettleLens(DeskHost* host) {
+  HostTick t = host->Tick();
+  host->WaitForRender();
+  const HostTick u = host->Tick();
+  t.lens_frame |= u.lens_frame;
+  t.redraw |= u.redraw;
+  return t;
+}
+
+}  // namespace
+
+TEST_F(DeskHostDrawn, TheLensDrawsTheNextFinerChartAboutItsCentre) {
+  Scratch dir;
+  const std::string path = MakeCatalog(dir);
+  HostRef h;
+  h->Resize(400, 300, 2.0, 0.25);
+  ASSERT_EQ(h->OpenCatalog(path), "");
+  h->GoTo(32.5, -80.5, 1e6);
+  ASSERT_EQ(h->StatusProduct(), "cadrg S2");
+  Settle(h.host);
+  EXPECT_FALSE(h->HasLensFrame());
+  EXPECT_EQ(h->LensLabel(), "");
+
+  h->SetLensVisible(true);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  ASSERT_TRUE(h->HasLensFrame());
+  EXPECT_DOUBLE_EQ(h->LensDiameter(), 60.0);  // 20% of 300
+  EXPECT_DOUBLE_EQ(h->LensFrameSide(), 78.0);  // plus 15% each side
+  EXPECT_EQ(h->LensFrameWidth(), 156);
+  EXPECT_EQ(h->LensFrameHeight(), 156);
+  EXPECT_EQ(h->LensLabel(), "1:500,000 · cadrg S3");
+  std::vector<uint8_t> px(156 * 156 * 4);
+  EXPECT_FALSE(h->CopyLensFrame(px.data(), px.size() - 1));
+  ASSERT_TRUE(h->CopyLensFrame(px.data(), px.size()));
+  EXPECT_EQ(px[(78u * 156u + 78u) * 4u + 2], 200);  // the stub colour: the base map drew
+
+  // The main frame is untouched by the lens.
+  EXPECT_EQ(h->FrameWidth(), 800);
+  EXPECT_EQ(h->StatusProduct(), "cadrg S2");
+
+  EXPECT_TRUE(h->StepLens(1));
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  EXPECT_EQ(h->LensLabel(), "1:250,000 · cadrg S3");
+  h->SetLensChartMode(1);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  EXPECT_EQ(h->LensLabel(), "1:250,000 · cadrg S2");
+
+  // Nothing changed: no new lens frame.
+  EXPECT_FALSE(SettleLens(h.host).lens_frame);
+}
+
+TEST_F(DeskHostDrawn, TheLensRedrawsWhenMovedOrWhenTheMapMoves) {
+  Scratch dir;
+  const std::string path = MakeCatalog(dir);
+  HostRef h;
+  h->Resize(400, 300, 1.0, 0.25);
+  ASSERT_EQ(h->OpenCatalog(path), "");
+  h->GoTo(32.5, -80.5, 1e6);
+  h->SetLensVisible(true);
+  ASSERT_TRUE(SettleLens(h.host).lens_frame);
+
+  EXPECT_TRUE(h->LensHit(h->LensCenterX() + 25, h->LensCenterY()));
+  EXPECT_FALSE(h->LensHit(h->LensCenterX() + 35, h->LensCenterY()));
+  h->MoveLens(100, 100);
+  EXPECT_DOUBLE_EQ(h->LensCenterX(), 100);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  // Pulled back inside the window, collar and all.
+  h->MoveLens(0, 0);
+  EXPECT_DOUBLE_EQ(h->LensOuterDiameter(), 78);
+  EXPECT_DOUBLE_EQ(h->LensCenterX(), 39);
+  EXPECT_DOUBLE_EQ(h->LensCenterY(), 39);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+
+  // The lens stays put in the window while the map pans under it.
+  h->PointerDown(300, 200);
+  h->PointerDrag(320, 200);
+  h->PointerUp(320, 200);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  EXPECT_DOUBLE_EQ(h->LensCenterX(), 39);
+
+  // A toggled overlay redraws the lens too.
+  ASSERT_EQ(h->Execute("overlay.toggle.fv.grid"), "");
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+
+  // Hidden: the frame goes; shown again, a fresh one is drawn.
+  h->SetLensVisible(false);
+  SettleLens(h.host);
+  EXPECT_FALSE(h->HasLensFrame());
+  EXPECT_EQ(h->LensLabel(), "");
+  h->SetLensVisible(true);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  EXPECT_TRUE(h->HasLensFrame());
+}
+
+TEST_F(DeskHostDrawn, TheMagnifierCommandAndOptionsPageDriveTheLens) {
+  Scratch dir;
+  EmptyIni ini(dir);
+  const std::string path = MakeCatalog(dir);
+  HostRef h;
+  ASSERT_EQ(h->LoadSettings(dir.Path("user-settings.json")), "");
+  h->Resize(400, 300, 1.0, 0.25);
+  ASSERT_EQ(h->OpenCatalog(path), "");
+  h->GoTo(32.5, -80.5, 1e6);
+
+  ASSERT_EQ(h->Execute("map.magnifier"), "");
+  EXPECT_TRUE(h->LensVisible());
+  EXPECT_TRUE(h->IsChecked("map.magnifier"));
+  ASSERT_TRUE(SettleLens(h.host).lens_frame);
+  EXPECT_EQ(h->LensLabel(), "1:500,000 · cadrg S3");
+
+  ASSERT_EQ(h->Execute("map.options"), "");
+  EXPECT_TRUE(h->Tick().options_requested);
+  ASSERT_EQ(h->TakeOptionsRequest(), fv::desk::kOptionsMap);
+  const int kind = fv::desk::kOptionsMap;
+  const int page = PageWith(h.host, kind, "magnifier.chart");
+  ASSERT_GE(page, 0);
+  ASSERT_EQ(h->SetOptionValue(kind, page, "magnifier.chart", "1"), "");
+  ASSERT_EQ(h->SetOptionValue(kind, page, "magnifier.zoom", "2"), "");
+  ASSERT_EQ(h->ApplyOptions(kind), "");
+  EXPECT_EQ(h->LensChartMode(), 1);
+  EXPECT_DOUBLE_EQ(h->LensMagnification(), 8.0);
+  EXPECT_TRUE(SettleLens(h.host).lens_frame);
+  EXPECT_EQ(h->LensLabel(), "1:125,000 · cadrg S2");
+  h->CloseOptions(kind);
+
+  ASSERT_EQ(h->Execute("map.magnifier"), "");
+  EXPECT_FALSE(h->LensVisible());
+  EXPECT_FALSE(h->IsChecked("map.magnifier"));
 }

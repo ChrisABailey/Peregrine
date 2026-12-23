@@ -9,7 +9,7 @@
 The dark style is the light one with every colour replaced: layers, filters,
 widths and zoom ranges are copied unchanged, so both styles show the same
 features. Colours live in PALETTE below; edit them here and rerun rather than
-editing kiawah-trails-dark.json by hand, or the next run discards the edit.
+editing osm-beach-style-dark.json by hand, or the next run discards the edit.
 
 Also writes symbols/kiawah-dark.{png,json}: the shared sprite sheet with the
 marsh tufts muted, because a pattern stamp ignores fill-opacity in
@@ -110,7 +110,7 @@ METADATA = {
         "Land #30342c, water #33467a, marsh #2a3a2d, beach #54442e, course #26382a, "
         "fairway #31512f, green #447242, bunker #5e4b2e, bike #e2563d, walk #c98b64, "
         "boardwalk #a07d4f, building #26221d outlined #8a8a8a."),
-    "peregrine:derived-from": "kiawah-trails.json",
+    "peregrine:derived-from": "osm-beach-style.json",
 }
 
 # The muted marsh tuft: opaque pixels become this colour at 60% of their alpha.
@@ -130,7 +130,7 @@ def recolor(style):
     if missing:
         sys.exit("make_dark_style: no dark colour for " + ", ".join(missing))
     style["name"] = "Kiawah Trails Dark"
-    style["id"] = "kiawah-trails-dark"
+    style["id"] = "osm-beach-style-dark"
     style["sprite"] = "symbols/kiawah-dark"
     style.setdefault("metadata", {}).update(METADATA)
 
@@ -165,8 +165,8 @@ def write_sprite(styles_dir):
 
 
 def main(argv):
-    src = argv[1] if len(argv) > 1 else os.path.join(STYLES, "kiawah-trails.json")
-    dst = argv[2] if len(argv) > 2 else os.path.join(STYLES, "kiawah-trails-dark.json")
+    src = argv[1] if len(argv) > 1 else os.path.join(STYLES, "osm-beach-style.json")
+    dst = argv[2] if len(argv) > 2 else os.path.join(STYLES, "osm-beach-style-dark.json")
     with open(src) as f:
         style = json.load(f)
     recolor(style)

@@ -150,6 +150,7 @@ subclass (editor rows: on the `pyfvw.app.OverlayEditor` subclass); a native over
 | Status text while editing | `edit_hint` | `edit_hint(x, y)` | `AsEditHint` |
 | Context menu section | `context_menu` + `menu_command` | `menu_items` | `AsContextMenu` |
 | Get Info sheet | `item_info` | `item_info(proj, x, y, tolerance_px)` → `pyfvw.app.ItemInfoSheet` | `AsItemInfo` |
+| Get Info menu entry name, per item (default: the overlay's name) | `item_info` calls `info->source` (API 2.2) | `ItemInfoSheet.source` | `ItemInfoSheet::source` |
 | Snap-to candidates | `snap_to` | `snap_to_point` | `AsSnapTo` |
 | Search | `search` | `search` | `AsSearch` |
 | Property page | `properties_schema`, `get_property`, `set_property` | `properties_schema`, `read_property`, `write_property` | `AsProperties` |
@@ -161,7 +162,9 @@ subclass (editor rows: on the `pyfvw.app.OverlayEditor` subclass); a native over
 | Mouse capture during a drag | host `capture_mouse`/`release_mouse` | `host.capture_mouse()`/`release_mouse()` | `OverlayHost::CaptureMouse` |
 | Ground elevation | host `elevation_at` | `host.elevation_at`, `host.open_elevation()` (worker threads) | `OverlayHost::ElevationAt`, `OpenElevation` |
 | Status bar message | host `show_status` | `host.show_status` | `OverlayHost::ShowStatus` |
+| Sublayer tree: check-box rows under the layer in the layer manager (a parent row shows on, off or mixed from its leaves; a click sets every leaf under it) | — | `sublayers()` → `pyfvw.app.SublayerNode` list, `set_sublayers_shown(ids, shown)`; `host.sublayers_changed()` when the tree changes | `AsSublayers`, `OverlayHost::SublayersChanged` |
 | Catalog coverage of a map format (the rows the base map draws from) | — | `host.coverage(format, area=None)` → `catalog.CoverageRow` list | `OverlayHost::Coverage` |
+| Catalog map series (format, product, scale, display name) | — | `host.series()` → `catalog.SeriesRow` list | `OverlayHost::Series` |
 | Ownship fix (moving map, live or replay), from any thread | — | — | `OverlayHost::OwnshipFix` |
 | Alarm the user must see (shown as a notice on the UI thread), from any thread | — | — | `OverlayHost::RaiseAlarm` |
 | Label font, display scale | — (`fv_view.dpi_scale`) | `host.label_font`, `host.display_scale` | `OverlayHost` |

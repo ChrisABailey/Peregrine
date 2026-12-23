@@ -164,6 +164,7 @@ class PyOverlay : public fv::Overlay,
                   public fv::app::SearchProvider,
                   public fv::app::EditHint,
                   public fv::app::ItemInfo,
+                  public fv::app::Sublayers,
                   public fv::app::HostAware {
  public:
   using fv::Overlay::Overlay;
@@ -217,6 +218,9 @@ class PyOverlay : public fv::Overlay,
   }
   fv::app::ItemInfo* AsItemInfo() override {
     return Capable(kCapItemInfo, {"item_info"}) ? this : nullptr;
+  }
+  fv::app::Sublayers* AsSublayers() override {
+    return Capable(kCapSublayers, {"sublayers"}) ? this : nullptr;
   }
 
   // --- Persistence ------------------------------------------------------
@@ -418,6 +422,31 @@ class PyOverlay : public fv::Overlay,
     return std::nullopt;
   }
 
+  // --- Sublayers ---------------------------------------------------------
+
+  std::vector<fv::app::SublayerNode> SublayerTree() override {
+    py::gil_scoped_acquire gil;
+    py::function o = py::get_override(this, "sublayers");
+    if (!o) return {};
+    try {
+      return o().cast<std::vector<fv::app::SublayerNode>>();
+    } catch (py::error_already_set&) {
+      PyErr_Clear();
+    } catch (const py::cast_error&) {
+    }
+    return {};
+  }
+  void SetSublayersShown(const std::vector<std::string>& ids, bool shown) override {
+    py::gil_scoped_acquire gil;
+    py::function o = py::get_override(this, "set_sublayers_shown");
+    if (!o) return;
+    try {
+      o(ids, shown);
+    } catch (py::error_already_set&) {
+      PyErr_Clear();
+    }
+  }
+
   // --- RoutingOverrides / EditTarget ------------------------------------
 
   bool WantsDirectRouting() const override {
@@ -492,6 +521,7 @@ class PyOverlay : public fv::Overlay,
     kCapProperties,
     kCapEditHint,
     kCapItemInfo,
+    kCapSublayers,
     kCapCount,
   };
 
@@ -545,7 +575,8 @@ class PyOverlay : public fv::Overlay,
     static const std::map<std::string, T> kNames = {
         {"bool", T::kBool},     {"int", T::kInt},      {"float", T::kDouble},
         {"double", T::kDouble}, {"str", T::kString},   {"string", T::kString},
-        {"color", T::kColor},   {"choice", T::kChoice}, {"path", T::kPath}};
+        {"color", T::kColor},   {"choice", T::kChoice}, {"path", T::kPath},
+        {"action", T::kAction}};
     auto it = kNames.find(n);
     if (it == kNames.end()) return false;
     *out = it->second;
@@ -656,7 +687,7 @@ class PyOverlay : public fv::Overlay,
   }
 
   // -1 = not asked yet. Mutable-free: every accessor is non-const.
-  signed char cap_[kCapCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+  signed char cap_[kCapCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
   std::vector<fv::app::PropertySpec> specs_;
   bool specs_read_ = false;
 };
@@ -856,6 +887,7 @@ const char* PropertyTypeName(fv::app::PropertyType t) {
     case fv::app::PropertyType::kColor: return "color";
     case fv::app::PropertyType::kChoice: return "choice";
     case fv::app::PropertyType::kPath: return "path";
+    case fv::app::PropertyType::kAction: return "action";
   }
   return "unknown";
 }
@@ -870,6 +902,7 @@ py::object PropertyToPy(const fv::app::PropertyValue& v) {
     case fv::app::PropertyType::kPath: return py::cast(v.s);
     case fv::app::PropertyType::kColor:
       return py::make_tuple(v.color.r, v.color.g, v.color.b, v.color.a);
+    case fv::app::PropertyType::kAction: return py::none();
   }
   return py::none();
 }
@@ -913,6 +946,8 @@ fv::app::PropertyValue PropertyFromPy(const fv::app::PropertySpec& spec,
       col.a = c.size() > 3 ? (unsigned char)py::cast<int>(c[3]) : 255;
       return fv::app::PropertyValue::Color(col);
     }
+    case fv::app::PropertyType::kAction:
+      return fv::app::PropertyValue::Action();
   }
   return spec.default_value;
 }
@@ -1218,6 +1253,8 @@ void pyfvw::DefineModule(py::module_& m) {
       .def_readonly("series_key", &fv::FrameInfo::series_key)
       .def_readonly("edition", &fv::FrameInfo::edition)
       .def_readonly("size_bytes", &fv::FrameInfo::size_bytes)
+      .def_readonly("source_path", &fv::FrameInfo::source_path)
+      .def_readonly("tile_status", &fv::FrameInfo::tile_status)
       .def("__repr__", [](const fv::FrameInfo& f) {
         return "FrameInfo(" + f.series_key + ", " + f.path + ")";
       });
@@ -1569,6 +1606,17 @@ void pyfvw::DefineModule(py::module_& m) {
           "format"_a, "area"_a = py::none(),
           "The catalog's coverage rows (catalog.CoverageRow) of format ('osm', 'enc', ...) "
           "meeting area (default the world). on_host_changed() follows a change of catalog.")
+      .def(
+          "series", [](const HostHandle& h) { return h.Require().second->Series(); },
+          "The catalog's map series (catalog.SeriesRow): format, product, scale and "
+          "display name. on_host_changed() follows a change of catalog.")
+      .def(
+          "sublayers_changed",
+          [](const HostHandle& h) {
+            if (fv::app::OverlayHost* host = h.Resolve().second) host->SublayersChanged();
+          },
+          "Tell the layer manager that sublayers() would now answer differently. "
+          "UI thread only; a no-op once the overlay has left the window.")
       .def_property_readonly(
           "label_font", [](const HostHandle& h) { return h.Require().second->LabelFont(); },
           "A TrueType font path for labels, or '' when the machine has none.")
@@ -1598,6 +1646,8 @@ void pyfvw::DefineModule(py::module_& m) {
       "  item_info(proj, x, y, tolerance_px) -> app.ItemInfoSheet | None -> "
       "Get Info on the context menu\n"
       "  edit_hint(x, y) -> str -> the status line while the overlay is edited\n"
+      "  sublayers() -> [app.SublayerNode] with set_sublayers_shown(ids, shown) "
+      "-> check-box rows under the layer in the layer manager\n"
       "  wants_direct_routing() -> bool -> the mouse first, mid-gesture\n"
       "  enter_edit_focus() / release_edit_focus() / can_undo() / undo() / "
       "can_redo() / redo() -> the per-instance half of the editor contract.")
@@ -2539,6 +2589,11 @@ void pyfvw::DefineModule(py::module_& m) {
       .def_readonly("path", &fv::CoverageRow::path)
       .def_readonly("bounds", &fv::CoverageRow::bounds)
       .def_readonly("size_bytes", &fv::CoverageRow::size_bytes)
+      .def_readonly("source_path", &fv::CoverageRow::source_path,
+                    "The file the row's path is derived from (an .osm.pbf); empty otherwise.")
+      .def_readonly("tile_status", &fv::CoverageRow::tile_status,
+                    "'missing', 'stale' or 'current' for derived tiles; empty otherwise. "
+                    "A missing row's path does not exist yet.")
       .def("__repr__", [](const fv::CoverageRow& r) {
         return "CoverageRow(" + r.series_key + ", " + r.path + ")";
       });

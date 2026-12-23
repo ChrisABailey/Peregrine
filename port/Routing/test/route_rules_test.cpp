@@ -17,11 +17,13 @@
 //     misspelled class, a zero weight — because a rule file that fails quietly
 //     is worse than no rule file.
 //
-// The shipped rules/route-weights.json is checked only for "parses, and has
+// The shipped rules/bike-weights-beach.json is checked only for "parses, and has
 // the three core profiles". Its numbers are meant to be tuned; a test that
 // pinned them would make tuning a test failure.
 
 #include "fv_route_rules.h"
+
+#include <cmath>
 
 #include <gtest/gtest.h>
 
@@ -857,6 +859,54 @@ TEST(RouteRules, SelectProfileSeedsTheAvoidancesAndTheCallerHasTheLastWord) {
 ///    |         |                  paths
 ///   202       204                 path ends, inside the beach
 ///   91 -- 92 -- 93                coastline, the beach's seaward edge
+/// A 3 m flight of steps (nodes 1-2) beside a cycleway detour between the
+/// same two nodes that is `detour_m` long.
+std::string StepsOrDetourOsm(double detour_m) {
+  const double lat0 = 32.6, lon0 = -80.0, m_per_deg = 111320.0;
+  const double up = 3.0 / m_per_deg;
+  const double east = (detour_m - 3.0) / 2.0 / (m_per_deg * std::cos(lat0 * M_PI / 180.0));
+  char nodes[512];
+  std::snprintf(nodes, sizeof(nodes),
+                R"( <node id="1" lat="%.8f" lon="%.8f"/>
+ <node id="2" lat="%.8f" lon="%.8f"/>
+ <node id="3" lat="%.8f" lon="%.8f"/>
+ <node id="4" lat="%.8f" lon="%.8f"/>
+)",
+                lat0, lon0, lat0 + up, lon0, lat0, lon0 + east, lat0 + up, lon0 + east);
+  return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<osm version=\"0.6\">\n") +
+         nodes + R"( <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="steps"/></way>
+ <way id="11"><nd ref="1"/><nd ref="3"/><nd ref="4"/><nd ref="2"/>
+  <tag k="highway" v="cycleway"/></way>
+</osm>
+)";
+}
+
+// Steps are a last resort for a bike under both shipped rule files: a short
+// flight is carried to save a long detour, never to save a short one.
+TEST(RouteRules, BikesCarryAShortFlightOfStepsOnlyForARealSaving) {
+  std::shared_ptr<const RouteRules> city, island;
+  ASSERT_EQ(RouteRules::Load(FV_CITY_ROUTE_RULES_FILE, &city).code, fv::kOk);
+  ASSERT_EQ(RouteRules::Load(FV_ROUTE_RULES_FILE, &island).code, fv::kOk);
+  for (double detour_m : {60.0, 400.0}) {
+    RoadGraph g;
+    fv::routing::RoadGraphBuildOptions build;
+    build.include_non_driveable = true;
+    ASSERT_EQ(fv::routing::BuildRoadGraph({WriteFile("steps.osm", StepsOrDetourOsm(detour_m))},
+                                          build, &g, nullptr)
+                  .code,
+              fv::kOk);
+    for (const auto& rules : {city, island}) {
+      RouteOptions o;
+      ASSERT_EQ(SelectProfile(rules, "bicycle", &o).code, fv::kOk);
+      Route r;
+      ASSERT_EQ(Router(g).RouteNodes(NodeByOsmId(g, 1), NodeByOsmId(g, 2), o, &r).code, fv::kOk);
+      bool took_steps = false;
+      for (const auto& leg : r.legs) took_steps = took_steps || leg.klass == "steps";
+      EXPECT_EQ(took_steps, detour_m > 100.0) << rules->name() << " detour " << detour_m;
+    }
+  }
+}
+
 std::string BeachChoiceOsm(double road_lat) {
   char road[96];
   std::snprintf(road, sizeof(road), R"( <node id="210" lat="%.7f" lon="-79.9980000"/>)",

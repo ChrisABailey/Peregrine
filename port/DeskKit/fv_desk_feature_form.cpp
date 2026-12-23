@@ -92,6 +92,7 @@ bool FeatureFormModel::dirty() const {
 }
 
 Status FeatureFormModel::SetText(size_t control, std::string text) {
+  if (view_only_) return Status::Error(kUnsupported, "the layer is read-only");
   if (control >= fields_.size()) return Status::Error(kInvalidArg, "no form control " + std::to_string(control));
   if (fields_[control].control == FormControl::kReadOnly)
     return Status::Error(kInvalidArg, "\"" + fields_[control].title + "\" cannot be edited");
@@ -100,6 +101,7 @@ Status FeatureFormModel::SetText(size_t control, std::string text) {
 }
 
 Status FeatureFormModel::SetEndText(size_t control, std::string text) {
+  if (view_only_) return Status::Error(kUnsupported, "the layer is read-only");
   if (control >= fields_.size() || fields_[control].control != FormControl::kDateRange)
     return Status::Error(kInvalidArg, "form control " + std::to_string(control) + " is not a date range");
   fields_[control].end_text = std::move(text);
@@ -141,6 +143,7 @@ Status FeatureFormModel::Validate() {
 }
 
 Status FeatureFormModel::Apply() {
+  if (view_only_) return Status::Error(kUnsupported, "the layer is read-only");
   std::vector<FieldValue> values;
   Status s = Collect(&values);
   if (!s.ok()) return s;

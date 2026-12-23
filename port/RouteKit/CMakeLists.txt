@@ -18,9 +18,11 @@
 
 add_library(fv_routekit STATIC
   fv_road_graph_overlay.cpp
+  fv_road_info.cpp
   fv_route_doc.cpp
   fv_route_edit.cpp
   fv_route_editor.cpp
+  fv_route_key.cpp
   fv_route_maneuvers.cpp
   fv_route_overlay.cpp
   fv_route_planner.cpp
@@ -37,11 +39,13 @@ if(FVW_BUILD_TESTS)
     test/road_graph_search_test.cpp
     test/route_detour_test.cpp
     test/route_doc_test.cpp
+    test/route_drag_replan_test.cpp
     test/route_edit_test.cpp
     test/route_editor_test.cpp
     test/route_maneuvers_test.cpp
     test/route_beach_ride_test.cpp
     test/route_guidance_test.cpp
+    test/route_key_test.cpp
     test/route_overlay_test.cpp
     test/route_search_test.cpp
     test/route_planner_test.cpp
@@ -51,8 +55,10 @@ if(FVW_BUILD_TESTS)
   # here, and both live where their own module keeps them rather than being
   # copied into this one.
   target_compile_definitions(fv_routekit_test PRIVATE
-    FV_ROUTE_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/route-weights.json"
-    FV_ROUTE_CITY_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/route-weights-city.json"
+    FV_ROUTE_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-beach.json"
+    FV_ROUTE_CITY_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-city.json"
+    FV_ROUTE_KEY_STYLES_DIR="${CMAKE_SOURCE_DIR}/port/Osm/styles"
+    FV_ROUTE_KEY_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
     FV_ROUTE_FIXTURE_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/Ruddy Turnstone to the beachclub.fvrte"
     FV_ROUTE_BEACH_FIXTURE_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/Boardwalk 29 to Boardwalk 41 by the beach.fvrte")
   gtest_discover_tests(fv_routekit_test

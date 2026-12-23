@@ -145,6 +145,15 @@ double MovingMapOverlay::screen_angle_deg() const {
                              map_rotation_deg_);
 }
 
+void MovingMapOverlay::SetCompassHeading(double true_deg) {
+  const ResolvedHeading before = heading_.current();
+  heading_.SetCompass(true_deg);
+  const ResolvedHeading after = heading_.current();
+  double turn = std::fabs(after.degrees - before.degrees);
+  if (turn > 180.0) turn = 360.0 - turn;
+  if (after.from_compass && (turn >= 1.0 || !before.known)) recheck_camera_ = true;
+}
+
 MovingMapTick MovingMapOverlay::Tick(const MapProjection& proj, double dt_s) {
   MovingMapTick out;
 
@@ -219,7 +228,9 @@ MovingMapTick MovingMapOverlay::Tick(const MapProjection& proj, double dt_s) {
     // the one that exists: the resolver has not seen this fix yet. road_snap.h
     // says why being one fix stale is right rather than merely tolerable.
     const ResolvedHeading prior = heading_.current();
-    const SnappedFix snap = snapper_.Snap(raw, prior.degrees, prior.known);
+    // The compass is the way the phone points, not a direction of travel, so
+    // it does not choose between a road's two directions.
+    const SnappedFix snap = snapper_.Snap(raw, prior.degrees, prior.known && !prior.from_compass);
     const bool apply = snap.snapped && snap.confidence >= snap_min_confidence_;
     const PositionFix f = apply ? snap.Applied() : raw;
 

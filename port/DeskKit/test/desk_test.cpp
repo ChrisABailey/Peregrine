@@ -89,6 +89,15 @@ std::vector<std::string> GroupItems(const fv::desk::Desk& desk) {
   return out;
 }
 
+TEST_F(DeskTest, TheMagnifierIsATool) {
+  FakeDesk fd;
+  const fv::desk::Desk& desk = fd.desk();
+  const std::vector<std::string> tools = Ids(desk.menus().Find("tools")->items);
+  const std::vector<std::string> map = Ids(desk.menus().Find("map")->items);
+  EXPECT_NE(std::find(tools.begin(), tools.end(), "map.magnifier"), tools.end());
+  EXPECT_EQ(std::find(map.begin(), map.end(), "map.magnifier"), map.end());
+}
+
 // MARK: Map groups follow the data
 
 TEST_F(DeskTest, FamiliesAppearOnlyWithData) {
@@ -979,7 +988,7 @@ TEST_F(DeskTest, TheToolbarShowsOnlyCommandsWithIcons) {
   ASSERT_TRUE(desk.types().Register(std::move(d)).ok());
   desk.Refresh();
   EXPECT_EQ(Ids(desk.menus().Toolbar()),
-            (std::vector<std::string>{"overlay.layers_panel", "editor.mode.fv.points",
+            (std::vector<std::string>{"overlay.layers_panel", "map.magnifier", "editor.mode.fv.points",
                                       "editor.mode.fv.features", "editor.mode.fv.movingmap",
                                       "editor.mode.fv.route", "editor.mode.test.sketch"}));
 

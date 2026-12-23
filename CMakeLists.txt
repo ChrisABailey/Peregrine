@@ -116,6 +116,8 @@ add_subdirectory(port/fvkit)
 # RouteKit links BOTH fvkit and Routing, which is the one thing fvkit may not
 # do — hence a module of its own, and hence after both of them.
 add_subdirectory(port/RouteKit)
+# Pippin data packs; the Peregrine tool and Pippin link it.
+add_subdirectory(port/PackBuilder)
 # The interactive map view shared by the desktop shells.
 add_subdirectory(port/ViewKit)
 # The native plugin build id (extensions plan §2b), which DeskKit compiles in.
@@ -139,6 +141,7 @@ if(NOT FVW_IOS)
   add_subdirectory(port/packages/osm-overlay)
   add_subdirectory(port/packages/ais-overlay)
   add_subdirectory(port/packages/web-features)
+  add_subdirectory(port/packages/coverage-overlay)
 endif()
 
 # Pippin, the iOS app. On iOS this builds the umbrella library the app links

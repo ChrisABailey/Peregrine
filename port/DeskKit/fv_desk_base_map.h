@@ -63,6 +63,16 @@ class BaseMapRenderer {
   /// empty for a raster product.
   app::HintText HintAt(PixelPoint p) { return last_vector_ ? vector_.HintAt(p) : app::HintText(); }
 
+  /// The features the last vector render drew under `p` (`VectorBaseMap::FeaturesAt`);
+  /// empty for a raster product.
+  std::vector<FeatureDescription> FeaturesAt(PixelPoint p, double tolerance, size_t max) {
+    return last_vector_ ? vector_.FeaturesAt(p, tolerance, max) : std::vector<FeatureDescription>();
+  }
+  /// The zoom of the last render when it drew a tile pyramid; none otherwise.
+  std::optional<TileZoom> LastTileZoom() const {
+    return last_vector_ ? vector_.LastTileZoom() : std::nullopt;
+  }
+
  private:
   std::shared_ptr<Catalog> catalog_;
   std::unique_ptr<MapEngine> engine_;

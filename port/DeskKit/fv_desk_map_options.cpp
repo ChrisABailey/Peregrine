@@ -16,6 +16,7 @@
 #include "fv_desk_enc_import.h"
 #include "fv_desk_moving_map.h"
 #include "fv_desk_ownship.h"
+#include "fv_desk_pack_builder.h"
 #include "fv_desk_vector_map.h"
 #include "fv_route_overlay.h"
 #include "fvkit/overlay/moving_map_overlay.h"
@@ -67,10 +68,13 @@ class ElevationOptions : public app::Properties {
 };
 
 /// A page over a fixed spec list whose values are only type-checked; the
-/// meaning is applied when the page is.
+/// meaning is applied when the page is. Setting a `kAction` runs `run_action`
+/// with its key.
 class SpecProperties : public app::Properties {
  public:
-  explicit SpecProperties(std::vector<app::PropertySpec> specs) : specs_(std::move(specs)) {
+  explicit SpecProperties(std::vector<app::PropertySpec> specs,
+                          std::function<Status(const std::string&)> run_action = nullptr)
+      : specs_(std::move(specs)), run_action_(std::move(run_action)) {
     for (const app::PropertySpec& s : specs_) values_[s.key] = s.default_value;
   }
 
@@ -87,6 +91,8 @@ class SpecProperties : public app::Properties {
     const app::PropertySpec* spec = FindSpec(key);
     if (spec == nullptr) return Status::Error(kNotFound, "no property '" + key + "'");
     if (v.type != spec->type) return Status::Error(kInvalidArg, key + " has the wrong type");
+    if (spec->type == app::PropertyType::kAction)
+      return run_action_ ? run_action_(key) : Status::Ok();
     app::PropertyValue stored = v;
     if (spec->type == app::PropertyType::kInt && spec->min < spec->max)
       stored.i = std::clamp<long long>(v.i, static_cast<long long>(spec->min),
@@ -105,6 +111,7 @@ class SpecProperties : public app::Properties {
 
  private:
   std::vector<app::PropertySpec> specs_;
+  std::function<Status(const std::string&)> run_action_;
   std::map<std::string, app::PropertyValue> values_;
 };
 
@@ -305,20 +312,67 @@ MapOptionsSource EncMapOptions() {
   return src;
 }
 
-MapOptionsSource OsmMapOptions() {
+MapOptionsSource OsmMapOptions(std::function<void()> style_reloaded) {
   MapOptionsSource src;
   src.group_id = "osm";
-  src.make = [] {
-    return std::make_unique<SpecProperties>(std::vector<app::PropertySpec>{
-        PathSpec("osm.style", "Style sheet", app::PathKind::kFile,
-                 "The MapLibre GL style sheet OpenStreetMap is drawn with; empty "
-                 "uses the Peregrine style that ships with the app.")});
+  src.make = [style_reloaded] {
+    app::PropertySpec profile =
+        PathSpec("osm_tiles.profile", "Tile profile", app::PathKind::kFile,
+                 "The tilemaker Lua profile tiles are built from .osm.pbf files with; empty "
+                 "uses process-peregrine.lua, which ships with the app. Tile sets built with "
+                 "another profile are rebuilt.");
+    profile.group = "Tiles from .osm.pbf";
+    profile.path_filters = {{"tilemaker Profiles (*.lua)", "*.lua"}};
+    app::PropertySpec config =
+        PathSpec("osm_tiles.config", "Tile config", app::PathKind::kFile,
+                 "The tilemaker config (layers and zoom levels) tiles are built with; empty "
+                 "uses config-peregrine.json, which ships with the app. Tile sets built with "
+                 "another config are rebuilt.");
+    config.group = "Tiles from .osm.pbf";
+    config.path_filters = {{"tilemaker Configs (*.json)", "*.json"}};
+    app::PropertySpec tilemaker =
+        PathSpec(kPackTilemakerKey, "tilemaker", app::PathKind::kFile,
+                 "The tilemaker program that builds tiles from .osm.pbf files; empty uses "
+                 "$FV_TILEMAKER, then tilemaker on PATH. An app started from the Finder "
+                 "does not see the shell's PATH.");
+    tilemaker.group = "Tiles from .osm.pbf";
+    app::PropertySpec tilemaker_dir =
+        PathSpec(kPackTilemakerDirKey, "tilemaker folder", app::PathKind::kDirectory,
+                 "The folder tilemaker runs in, holding the coastline and landcover "
+                 "shapefiles; empty uses $FV_TILEMAKER_DIR, then the program's folder.");
+    tilemaker_dir.group = "Tiles from .osm.pbf";
+    app::PropertySpec dark =
+        PathSpec(kOsmStyleDarkKey, "Dark mode style", app::PathKind::kFile,
+                 "The style sheet a Pippin pack built here draws with in dark mode; empty "
+                 "uses osm-bike-style-dark.json, which ships with the app. Peregrine "
+                 "draws with it only while a pack is open.");
+    dark.path_filters = {{"Style Sheets (*.json)", "*.json"}};
+    app::PropertySpec reload;
+    reload.key = kOsmReloadStyleKey;
+    reload.label = "Reload";
+    reload.type = app::PropertyType::kAction;
+    reload.default_value = app::PropertyValue::Action();
+    reload.help = "Reads the style sheet the map is drawn with again from its file and "
+                  "redraws. A sheet that does not parse leaves the map as it was.";
+    auto run = [style_reloaded](const std::string&) {
+      const Status s = ReloadOsmStyle();
+      if (s.ok() && style_reloaded) style_reloaded();
+      return s;
+    };
+    return std::make_unique<SpecProperties>(
+        std::vector<app::PropertySpec>{
+            PathSpec(kOsmStyleKey, "Style sheet", app::PathKind::kFile,
+                     "The MapLibre GL style sheet OpenStreetMap is drawn with; empty "
+                     "uses the Peregrine style that ships with the app."),
+            reload, dark, tilemaker, tilemaker_dir, profile, config},
+        run);
   };
   src.apply = [](const app::Properties& p) {
-    std::string style = p.GetString("osm.style");
+    std::string style = p.GetString(kOsmStyleKey);
     if (style.empty()) style = DefaultOsmStyle();
     EditVectorConfig([&style](VectorMapConfig& c) { c.osm_style = style; });
   };
+  src.shipped_default_keys = {"osm_tiles.profile", "osm_tiles.config"};
   return src;
 }
 
@@ -332,8 +386,8 @@ MapOptionsSource RoutingOptions(std::function<void()> changed) {
     graph.group = "Routing";
     graph.path_filters = {{"Road Graphs (*.fvroad)", "*.fvroad"}};
     app::PropertySpec rules = PathSpec("routing.rules", "Routing rules", app::PathKind::kFile,
-                                       "The rule file that prices each way; empty uses the "
-                                       "built-in weights.");
+                                       "The rule file that prices each way; empty uses "
+                                       "bike-weights-city.json, which ships with the app.");
     rules.group = "Routing";
     rules.path_filters = {{"Routing Rules (*.json)", "*.json"}};
     app::PropertySpec profile;
@@ -473,7 +527,9 @@ void SetAppDataDir(const std::string& dir) { AppDataDirStorage() = dir; }
 
 std::string AppDataDir() { return AppDataDirStorage(); }
 
-std::string DefaultOsmStyle() { return AppDataPath("osm-styles/peregrine-osm.json"); }
+std::string DefaultOsmStyle() { return AppDataPath("osm-styles/osm-bike-style.json"); }
+
+std::string DefaultRouteRules() { return AppDataPath("pack-builder/bike-weights-city.json"); }
 
 std::string DefaultBasemapDir() {
   const std::string dir = AppDataPath("basemap/tiros3");
@@ -513,8 +569,38 @@ MapOptionsSource DataOptions() {
   return src;
 }
 
-std::vector<MapOptionsSource> BuiltinMapOptions() {
-  return {ElevationMapOptions(), DncMapOptions(), EncMapOptions(), OsmMapOptions(), DataOptions()};
+MapOptionsSource MagnifierOptions(std::function<void(int chart, int zoom)> changed) {
+  MapOptionsSource src;
+  src.group_id = "magnifier";
+  src.title = "Magnifier";
+  src.make = [] {
+    app::PropertySpec chart;
+    chart.key = "magnifier.chart";
+    chart.label = "Lens chart";
+    chart.type = app::PropertyType::kChoice;
+    chart.default_value = app::PropertyValue::Choice(0);
+    chart.choices = {"Next finer chart", "Same chart as the map"};
+    chart.help = "What the magnifier draws. The next finer chart is the one whose scale is "
+                 "nearest the lens scale; the same chart resamples the map's own chart.";
+    app::PropertySpec zoom;
+    zoom.key = "magnifier.zoom";
+    zoom.label = "Magnification";
+    zoom.type = app::PropertyType::kChoice;
+    zoom.default_value = app::PropertyValue::Choice(0);
+    zoom.choices = {"2\xC3\x97", "4\xC3\x97", "8\xC3\x97"};
+    zoom.help = "The lens magnification when Peregrine starts. Scrolling over the lens changes it.";
+    return std::make_unique<SpecProperties>(std::vector<app::PropertySpec>{chart, zoom});
+  };
+  src.apply = [changed = std::move(changed)](const app::Properties& p) {
+    changed(static_cast<int>(p.GetInt("magnifier.chart", 0)),
+            static_cast<int>(p.GetInt("magnifier.zoom", 0)));
+  };
+  return src;
+}
+
+std::vector<MapOptionsSource> BuiltinMapOptions(std::function<void()> osm_style_reloaded) {
+  return {ElevationMapOptions(), DncMapOptions(), EncMapOptions(),
+          OsmMapOptions(std::move(osm_style_reloaded)), DataOptions()};
 }
 
 }  // namespace desk

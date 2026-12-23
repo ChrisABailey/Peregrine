@@ -261,6 +261,7 @@ TEST(AisOverlay, PickDetailsAndCpa) {
   std::optional<app::ItemInfoSheet> sheet = overlay.InfoAt(proj, PixelOf(proj, *cargo), 4.0);
   ASSERT_TRUE(sheet.has_value());
   EXPECT_EQ(sheet->title, "ATLANTIC STAR");
+  EXPECT_TRUE(sheet->source.empty());  // the menu uses the overlay's name
   ASSERT_NE(FindRow(*sheet, "Type"), nullptr);
   EXPECT_EQ(FindRow(*sheet, "Type")->value, "Cargo");
   EXPECT_EQ(FindRow(*sheet, "Destination")->value, "CHARLESTON");

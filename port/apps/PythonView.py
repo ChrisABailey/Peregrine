@@ -570,7 +570,7 @@ class PythonView(pyfvw.app.AppShell):
         # and the settings key exists to point at a different sheet.
         self.osm_style_path = cfg.get(
             "osm.style", os.path.join(REPO, "port", "Osm", "styles",
-                                      "peregrine-osm.json"))
+                                      "osm-bike-style.json"))
         # The sheet OSM is drawn with when it is an OVERLAY rather than the
         # base map: no `background` layer (an overlay that cleared the canvas
         # would erase the map under it) and no opaque ground fills, so the
@@ -601,7 +601,7 @@ class PythonView(pyfvw.app.AppShell):
         # in them "r" follows. Empty path = the weights compiled into the
         # router, which are the O5b numbers exactly — so the key is a tuning
         # surface, never a dependency, and an app told nothing routes as it
-        # always did. port/Routing/rules/route-weights.json is that default
+        # always did. port/Routing/rules/bike-weights-beach.json is that default
         # written out where it can be edited.
         self.route_rules_path = cfg.get("routing.rules", "")
         self.route_profile = cfg.get("routing.profile", "")

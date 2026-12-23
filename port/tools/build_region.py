@@ -134,7 +134,9 @@ def main():
     if "extract" in steps:
         backup(cut, dry)
         # `--bbox=` with the equals sign: a leading minus is otherwise read as an option.
-        run(["osmium", "extract", f"--bbox={region.bbox}", *region.extract_args,
+        # `--set-bounds` records the box in the header; without it the pack builder
+        # and catalog can only guess the cut's edges from its nodes.
+        run(["osmium", "extract", f"--bbox={region.bbox}", "--set-bounds", *region.extract_args,
              "--overwrite", "-o", cut, source], dry)
 
     if "graph" in steps:

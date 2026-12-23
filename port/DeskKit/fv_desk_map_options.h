@@ -50,12 +50,26 @@ MapOptionsSource DncMapOptions();
 /// which DNC is drawn with too.
 MapOptionsSource EncMapOptions();
 
-/// OpenStreetMap: `osm.style`; empty draws with `DefaultOsmStyle()`.
-MapOptionsSource OsmMapOptions();
+/// OpenStreetMap: `osm.style`, empty draws with `DefaultOsmStyle()`;
+/// `osm.style_dark`, the dark style Pippin packs carry, which the map itself
+/// does not draw with outside a pack session; and what
+/// tiles are built from `.osm.pbf` with: the program (`osm_tiles.tilemaker`,
+/// `osm_tiles.tilemaker_dir`) and its files (`osm_tiles.profile`,
+/// `osm_tiles.config`), which the desk reads itself. A Reload action
+/// (`kOsmReloadStyleKey`) after Style sheet re-reads the drawn style with
+/// `ReloadOsmStyle`; `style_reloaded` runs when it parsed, to redraw.
+MapOptionsSource OsmMapOptions(std::function<void()> style_reloaded = nullptr);
+
+/// The OpenStreetMap page's Reload action.
+inline constexpr char kOsmReloadStyleKey[] = "osm.reload_style";
 
 /// The app-wide "Data" page: `geotrans.data_dir`, the GeoTrans datum and
 /// ellipsoid tables (ellips.dat, 3_param.dat, 7_param.dat, egm96.grd).
 MapOptionsSource DataOptions();
+
+/// The Magnifier page: the lens chart (0 next finer, 1 same) and the starting
+/// magnification (0 2×, 1 4×, 2 8×), passed to `changed` on Apply and at load.
+MapOptionsSource MagnifierOptions(std::function<void(int chart, int zoom)> changed);
 
 /// Points GeoTrans at `dir` by setting `MSPCCS_DATA`. Empty leaves a set
 /// `MSPCCS_DATA` as it is, else uses `<AppDataDir()>/geotrans` when present.
@@ -69,8 +83,12 @@ void SetGeoTransDataDir(const std::string& dir);
 void SetAppDataDir(const std::string& dir);
 std::string AppDataDir();
 
-/// `<AppDataDir()>/osm-styles/peregrine-osm.json`, or "" when it is not there.
+/// `<AppDataDir()>/osm-styles/osm-bike-style.json`, or "" when it is not there.
 std::string DefaultOsmStyle();
+
+/// `<AppDataDir()>/pack-builder/bike-weights-city.json`, or "" when it is not
+/// there, which routes with the compiled-in weights.
+std::string DefaultRouteRules();
 
 /// `<AppDataDir()>/basemap/tiros3` with symbolic links resolved, or "" when it
 /// is not there: the map a first launch opens on.
@@ -87,8 +105,9 @@ MapOptionsSource RoutingOptions(std::function<void()> changed);
 MapOptionsSource MovingMapOptions(std::function<void()> changed);
 
 /// Every built-in source, in no particular order (map-group pages follow the
-/// map group table; app-wide pages come after them).
-std::vector<MapOptionsSource> BuiltinMapOptions();
+/// map group table; app-wide pages come after them). `osm_style_reloaded`
+/// goes to `OsmMapOptions`.
+std::vector<MapOptionsSource> BuiltinMapOptions(std::function<void()> osm_style_reloaded = nullptr);
 
 }  // namespace desk
 }  // namespace fv

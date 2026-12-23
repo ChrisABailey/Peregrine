@@ -11,6 +11,7 @@
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
+#include <tuple>
 
 #include "fv_router.h"
 #include "fvkit/canvas/geo_draw.h"
@@ -516,6 +517,15 @@ std::vector<GeoPoint> RoadGraphOverlay::ArcLine(const RoadGraph& g,
 }
 
 Status RoadGraphOverlay::OnDraw(const MapProjection& proj, ICanvas& canvas) {
+  if (!proj.Inset()) return DrawView(proj, canvas);
+  // An inset (the magnifier) leaves the main view's hit-test state as it was.
+  auto keep = std::make_tuple(last_proj_, have_proj_, drawn_arcs_, drawn_nodes_, budget_hit_, counts_, band_counts_, golf_cartpath_drawn_, golf_path_drawn_);
+  const Status s = DrawView(proj, canvas);
+  std::tie(last_proj_, have_proj_, drawn_arcs_, drawn_nodes_, budget_hit_, counts_, band_counts_, golf_cartpath_drawn_, golf_path_drawn_) = std::move(keep);
+  return s;
+}
+
+Status RoadGraphOverlay::DrawView(const MapProjection& proj, ICanvas& canvas) {
   if (!proj.Ready()) return Status::Error(kInvalidArg, "projection not ready");
 
   last_proj_ = proj;

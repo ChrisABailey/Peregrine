@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "name": "Kiawah",
+  "id": "org.peregrine.pack.kiawah",
+  "bounds": [-80.17, 32.55, -79.97, 32.67],
+  "tiles": {"source": "../../../../testdata/OSM/mbtiles/us-south.mbtiles"},
+  "graph": {"source": "../../../../testdata/OSM/kiawah.osm.pbf", "beach": true},
+  "points": [{"source": "../Data/kiawah.fvpoints"}],
+  "styles": {
+    "light": "../../../Osm/styles/osm-beach-style.json",
+    "dark": "../../../Osm/styles/osm-beach-style-dark.json"
+  },
+  "rules": "../../../Routing/rules/bike-weights-beach.json",
+  "tides": "../../../../testdata/tides/8667062.json",
+  "ini": {"set": {"search.initial_text": "Boardwalk"}}
+}

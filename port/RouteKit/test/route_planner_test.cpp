@@ -284,6 +284,84 @@ TEST(RoutePlanner, ProfileOverridesReachThePlan) {
   EXPECT_FALSE(SameLegs(off, base));
 }
 
+// Slider positions set on the planner price every plan on their profile;
+// explicit options.overrides win over them, and other profiles ignore them.
+TEST(RoutePlanner, AdjustmentsReachTheProfileTheyNameAndExplicitOverridesWin) {
+  RoutePlanner planner("", FV_ROUTE_RULES_FILE);
+  const auto rules = planner.rules();
+  const fv::routing::RouteProfile* shipped = rules->Find("bicycle");
+  ASSERT_NE(shipped, nullptr);
+  const size_t residential = static_cast<size_t>(fv::routing::RoadClass::kResidential);
+
+  RoutePlanOptions in;
+  in.profile = "bicycle";
+  fv::routing::RouteOptions out;
+  ASSERT_TRUE(planner.BuildOptions(in, &out).ok());
+  EXPECT_EQ(out.profile.get(), shipped);
+
+  // Stop 3 on the class slider is "Avoided", 3.5.
+  planner.SetAdjustments({{"bicycle", {{"classes.residential", 3}}}});
+  out = fv::routing::RouteOptions{};
+  ASSERT_TRUE(planner.BuildOptions(in, &out).ok());
+  ASSERT_NE(out.profile, nullptr);
+  EXPECT_DOUBLE_EQ(out.profile->class_weight[residential], 3.5);
+
+  in.overrides = {{"classes.residential", 0.6}};
+  out = fv::routing::RouteOptions{};
+  ASSERT_TRUE(planner.BuildOptions(in, &out).ok());
+  EXPECT_DOUBLE_EQ(out.profile->class_weight[residential], 0.6);
+
+  in.overrides.clear();
+  in.profile = "foot";
+  out = fv::routing::RouteOptions{};
+  ASSERT_TRUE(planner.BuildOptions(in, &out).ok());
+  EXPECT_EQ(out.profile.get(), rules->Find("foot"));
+
+  // Positions the rules reject plan on the shipped profile.
+  planner.SetAdjustments({{"bicycle", {{"classes.hovercraft", 2}}}});
+  in.profile = "bicycle";
+  out = fv::routing::RouteOptions{};
+  ASSERT_TRUE(planner.BuildOptions(in, &out).ok());
+  EXPECT_EQ(out.profile.get(), shipped);
+}
+
+TEST(RoutePlanner, APlanRecordsTheProfileItWasPricedWith) {
+  SKIP_WITHOUT_GRAPH();
+  RoutePlanner planner(graph_path, FV_ROUTE_RULES_FILE);
+  RoutePlanOptions opts;
+  opts.profile = "bicycle";
+  EXPECT_EQ(planner.Plan({kRuddyTurnstone, kBeachClub}, opts).profile, "bicycle");
+  EXPECT_EQ(planner.Plan({kRuddyTurnstone, kInTheMarsh}, opts).profile, "bicycle");
+  EXPECT_EQ(planner.Plan({kRuddyTurnstone, kBeachClub}).profile, "");
+}
+
+// The same adjustment through SetAdjustments and through options.overrides
+// gives the same route.
+TEST(RoutePlanner, AdjustmentsPlanAsTheirOverridesDo) {
+  SKIP_WITHOUT_GRAPH();
+  RoutePlanner planner(graph_path, FV_ROUTE_RULES_FILE);
+  RoutePlanOptions opts;
+  opts.profile = "bicycle";
+  const RoutePlan base = planner.Plan({kRuddyTurnstone, kBeachClub}, opts);
+  ASSERT_TRUE(base.found) << base.status;
+
+  // Stop 5 on the class slider is Never.
+  planner.SetAdjustments({{"bicycle", {{"classes.cycleway", 5}}}});
+  const RoutePlan adjusted = planner.Plan({kRuddyTurnstone, kBeachClub}, opts);
+  ASSERT_TRUE(adjusted.found) << adjusted.status;
+  EXPECT_FALSE(SameLegs(adjusted, base));
+
+  RoutePlanner explicit_planner(graph_path, FV_ROUTE_RULES_FILE);
+  opts.overrides = {{"classes.cycleway", fv::routing::kClassExcluded}};
+  const RoutePlan overridden = explicit_planner.Plan({kRuddyTurnstone, kBeachClub}, opts);
+  EXPECT_TRUE(SameLegs(adjusted, overridden));
+
+  // Explicit overrides holding the shipped values win over the adjustment.
+  opts.overrides = {{"classes.cycleway", 0.7}};
+  const RoutePlan shipped = planner.Plan({kRuddyTurnstone, kBeachClub}, opts);
+  EXPECT_TRUE(SameLegs(shipped, base));
+}
+
 TEST(RoutePlanner, ABadOverrideIsReportedOnceAndNotDrawn) {
   SKIP_WITHOUT_GRAPH();
   RoutePlanner planner(graph_path, FV_ROUTE_RULES_FILE);

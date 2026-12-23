@@ -47,7 +47,7 @@ namespace {
 std::string StylePath() {
   const char* d = getenv("FVW_OSM_STYLE_DIR");
   if (d == nullptr) return {};
-  const std::string p = std::string(d) + "/peregrine-osm.json";
+  const std::string p = std::string(d) + "/osm-bike-style.json";
   return fs::is_regular_file(p) ? p : std::string();
 }
 
@@ -988,6 +988,28 @@ TEST(OsmReferenceStyle, LoadsAndStaysInsideTheSubset) {
   EXPECT_LT(casing->priority, fill->priority);
 }
 
+// The generated dark twin loads and keeps the light style's layers in order.
+TEST(OsmReferenceStyle, PeregrineDarkLoadsWithTheLightStylesLayers) {
+  const char* dir = getenv("FVW_OSM_STYLE_DIR");
+  if (dir == nullptr) GTEST_SKIP() << "no FVW_OSM_STYLE_DIR";
+  std::vector<std::string> ids[2];
+  int k = 0;
+  for (const char* name : {"osm-bike-style.json", "osm-bike-style-dark.json"}) {
+    fv::OsmStyleEngine e;
+    std::string err;
+    ASSERT_TRUE(e.LoadFile(std::string(dir) + "/" + name, &err).ok()) << name << ": " << err;
+    for (const auto& i : e.layers()) ids[k].push_back(i.id);
+    if (k == 1) {
+      EXPECT_EQ(e.style_name(), "Peregrine OSM Dark (OpenMapTiles)");
+      fv::FvColor bg;
+      ASSERT_TRUE(e.background(0.0, &bg));
+      EXPECT_LT(int(bg.r), 0x60);
+    }
+    ++k;
+  }
+  EXPECT_EQ(ids[1], ids[0]);
+}
+
 // A casing and the line it cases must resolve to the SAME dash pixels, or the
 // two passes lay their dashes on different stretches of road and the casing
 // reads as a second dashed line rather than as a halo. A GL dasharray is in
@@ -1729,14 +1751,31 @@ TEST(OsmLegend, AtlantaLegendCoversEveryRoadLine) {
 TEST(OsmLegend, KiawahLegendLoadsAndEveryRowDraws) {
   const char* dir = getenv("FVW_OSM_STYLE_DIR");
   if (dir == nullptr) GTEST_SKIP() << "no FVW_OSM_STYLE_DIR";
-  ExpectLegendLoadsAndEveryRowDraws(dir, "kiawah-trails.json", "kiawah-trails-dark.json",
+  ExpectLegendLoadsAndEveryRowDraws(dir, "osm-beach-style.json", "osm-beach-style-dark.json",
                                     kKiawahLatitude);
 }
 
 TEST(OsmLegend, KiawahLegendCoversEveryRoadLine) {
   const char* dir = getenv("FVW_OSM_STYLE_DIR");
   if (dir == nullptr) GTEST_SKIP() << "no FVW_OSM_STYLE_DIR";
-  auto e = LoadForLegend(dir, "kiawah-trails.json", kKiawahLatitude);
+  auto e = LoadForLegend(dir, "osm-beach-style.json", kKiawahLatitude);
   ASSERT_NE(e, nullptr);
   ExpectLegendCoversEveryRoadLine(*e);
+}
+
+TEST(OsmLegend, PeregrineLegendLoadsAndEveryRowDraws) {
+  const char* dir = getenv("FVW_OSM_STYLE_DIR");
+  if (dir == nullptr) GTEST_SKIP() << "no FVW_OSM_STYLE_DIR";
+  ExpectLegendLoadsAndEveryRowDraws(dir, "osm-bike-style.json", "osm-bike-style-dark.json",
+                                    kAtlantaLatitude);
+}
+
+TEST(OsmLegend, PeregrineLegendCoversEveryRoadLine) {
+  const char* dir = getenv("FVW_OSM_STYLE_DIR");
+  if (dir == nullptr) GTEST_SKIP() << "no FVW_OSM_STYLE_DIR";
+  for (const char* name : {"osm-bike-style.json", "osm-bike-style-dark.json"}) {
+    auto e = LoadForLegend(dir, name, kAtlantaLatitude);
+    ASSERT_NE(e, nullptr);
+    ExpectLegendCoversEveryRoadLine(*e);
+  }
 }

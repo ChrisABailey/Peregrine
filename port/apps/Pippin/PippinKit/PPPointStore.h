@@ -47,6 +47,20 @@
 
 namespace pippin {
 
+/// One declared extra field and one point's value for it, as a point sheet lists it.
+struct PointExtraRow {
+  fv::PointField field;
+  std::string value;  ///< empty when the point has no value for the field
+};
+
+/// The point's extra fields in the document's declared order. Values for keys
+/// that no field declares are not listed. With `include_empty` false, fields
+/// the point has no value for are skipped (the info sheet); with it true every
+/// declared field is listed (the editor).
+std::vector<PointExtraRow> PointExtraRows(
+    const std::vector<fv::PointField>& fields, const fv::MapPoint& point,
+    bool include_empty);
+
 class PointStore {
  public:
   // Neither path has to exist. A missing seed is a pack that ships no points,
@@ -92,6 +106,11 @@ class PointStore {
   // The palette the document carries, for a symbol picker to offer.
   const std::vector<fv::PointSymbol>& Symbols() const {
     return overlay_->symbols();
+  }
+
+  /// The declared extra fields, in display order.
+  const std::vector<fv::PointField>& Fields() const {
+    return overlay_->fields();
   }
 
   // Adds, and persists. An id of 0, the usual case for a point made in the UI,

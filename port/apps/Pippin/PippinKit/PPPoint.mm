@@ -6,6 +6,9 @@
 #import "PPPoint+Internal.h"
 
 #include <string>
+#include <vector>
+
+#include "PPPointStore.h"
 
 NSString* const PPPointShapeCircle = @"circle";
 NSString* const PPPointShapeSquare = @"square";
@@ -13,6 +16,12 @@ NSString* const PPPointShapeTriangle = @"triangle";
 NSString* const PPPointShapeDiamond = @"diamond";
 NSString* const PPPointShapeCross = @"cross";
 NSString* const PPPointShapeStar = @"star";
+
+NSString* const PPPointFieldTypeText = @"text";
+NSString* const PPPointFieldTypeNumber = @"number";
+NSString* const PPPointFieldTypeDate = @"date";
+NSString* const PPPointFieldTypeUrl = @"url";
+NSString* const PPPointFieldTypePhone = @"phone";
 
 NSArray<NSString*>* PPPointShapeNames(void) {
   // `fv::ToString(PointShape)`'s own spellings, in `PointShape`'s own order.
@@ -41,7 +50,102 @@ std::string Cxx(NSString* _Nullable s) {
   return utf8 != nullptr ? std::string(utf8) : std::string();
 }
 
+/// `tel:` for a typed phone number, or nil when it holds fewer than two digits.
+NSURL* _Nullable DialURL(NSString* phone) {
+  NSMutableString* digits = [NSMutableString string];
+  for (NSUInteger i = 0; i < phone.length; ++i) {
+    const unichar c = [phone characterAtIndex:i];
+    if (c >= '0' && c <= '9') {
+      [digits appendFormat:@"%C", c];
+    } else if (c == '+' && digits.length == 0) {
+      // Only in the leading position: a `+` in the middle of a number is
+      // punctuation somebody typed, not a country code.
+      [digits appendString:@"+"];
+    }
+  }
+  // A "number" with no digits in it is a note in the wrong column. Two is the
+  // floor rather than one because a single stray digit in a remark is far more
+  // likely than a one-digit telephone.
+  NSUInteger count = 0;
+  for (NSUInteger i = 0; i < digits.length; ++i) {
+    const unichar c = [digits characterAtIndex:i];
+    if (c >= '0' && c <= '9') ++count;
+  }
+  if (count < 2) return nil;
+  return [NSURL URLWithString:[@"tel:" stringByAppendingString:digits]];
+}
+
+/// A typed URL as something openable, or nil; a bare host gets `https://`.
+NSURL* _Nullable WebURL(NSString* url) {
+  NSString* text = [url stringByTrimmingCharactersInSet:
+                             NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (text.length == 0) return nil;
+
+  NSURL* parsed = [NSURL URLWithString:text];
+  if (parsed != nil && parsed.scheme.length > 0) return parsed;
+
+  // A bare host gets `https://`, because "kiawahresort.com" is what a person
+  // types and `NSURL` returns it as a schemeless relative path that opens
+  // nothing. Anything with a scheme took the branch above.
+  //
+  // It has to look like a host first. Without that guard a telephone number
+  // typed into the website field becomes `https://8435550199`, offered as a
+  // link and opening nothing. A dot with something either side is the
+  // cheapest test separating a host from a number, a note or a half-typed
+  // word. It gates whether the shell offers a link, not what the document may
+  // hold: the text is stored verbatim and still shown in the editor.
+  const NSRange dot = [text rangeOfString:@"."];
+  if (dot.location == NSNotFound || dot.location == 0 ||
+      dot.location + 1 >= text.length)
+    return nil;
+  return [NSURL URLWithString:[@"https://" stringByAppendingString:text]];
+}
+
 }  // namespace
+
+@implementation PPPointField
+
+- (instancetype)initWithPointField:(const fv::PointField&)field {
+  self = [super init];
+  if (self == nil) return nil;
+  _key = Str(field.key);
+  _label = Str(field.label);
+  _type = Str(fv::ToString(field.type));
+  return self;
+}
+
+- (fv::PointField)pointField {
+  return fv::PointField{Cxx(_key), Cxx(_label),
+                        fv::PointFieldTypeFromString(Cxx(_type))};
+}
+
+@end
+
+@interface PPPointExtra ()
+- (instancetype)initWithField:(PPPointField*)field value:(NSString*)value;
+@end
+
+@implementation PPPointExtra
+
+- (instancetype)initWithField:(PPPointField*)field value:(NSString*)value {
+  self = [super init];
+  if (self == nil) return nil;
+  _field = field;
+  _value = [value copy];
+  return self;
+}
+
+- (nullable NSURL*)dialURL {
+  return [_field.type isEqualToString:PPPointFieldTypePhone] ? DialURL(_value)
+                                                              : nil;
+}
+
+- (nullable NSURL*)webURL {
+  return [_field.type isEqualToString:PPPointFieldTypeUrl] ? WebURL(_value)
+                                                            : nil;
+}
+
+@end
 
 @implementation PPPointSymbol
 
@@ -82,6 +186,34 @@ std::string Cxx(NSString* _Nullable s) {
                         remarks:(NSString*)remarks
                           phone:(NSString*)phone
                             url:(NSString*)url {
+  return [self initWithPointId:pointId
+                          name:name
+                    coordinate:coordinate
+                         shape:shape
+                        sizePx:sizePx
+                      colorHex:colorHex
+                      symbolId:symbolId
+                      category:category
+                   elevationFt:elevationFt
+                       remarks:remarks
+                         phone:phone
+                           url:url
+                   extraValues:@{}];
+}
+
+- (instancetype)initWithPointId:(int64_t)pointId
+                           name:(NSString*)name
+                     coordinate:(PPGeoPoint)coordinate
+                          shape:(NSString*)shape
+                         sizePx:(double)sizePx
+                       colorHex:(NSString*)colorHex
+                       symbolId:(int64_t)symbolId
+                       category:(NSString*)category
+                    elevationFt:(double)elevationFt
+                        remarks:(NSString*)remarks
+                          phone:(NSString*)phone
+                            url:(NSString*)url
+                    extraValues:(NSDictionary<NSString*, NSString*>*)extraValues {
   self = [super init];
   if (self == nil) return nil;
   _pointId = pointId;
@@ -99,10 +231,14 @@ std::string Cxx(NSString* _Nullable s) {
   _remarks = [remarks copy] ?: @"";
   _phone = [phone copy] ?: @"";
   _url = [url copy] ?: @"";
+  _extraValues = [extraValues copy] ?: @{};
   return self;
 }
 
 - (instancetype)initWithMapPoint:(const fv::MapPoint&)point {
+  NSMutableDictionary<NSString*, NSString*>* extras =
+      [NSMutableDictionary dictionaryWithCapacity:point.extra.size()];
+  for (const auto& [key, value] : point.extra) extras[Str(key)] = Str(value);
   return [self initWithPointId:point.id
                           name:Str(point.name)
                     coordinate:PPGeoPointMake(point.position.lat,
@@ -115,7 +251,8 @@ std::string Cxx(NSString* _Nullable s) {
                    elevationFt:point.elevation_ft
                        remarks:Str(point.remarks)
                          phone:Str(point.phone)
-                           url:Str(point.url)];
+                           url:Str(point.url)
+                   extraValues:extras];
 }
 
 - (fv::MapPoint)mapPoint {
@@ -136,56 +273,39 @@ std::string Cxx(NSString* _Nullable s) {
   p.remarks = Cxx(_remarks);
   p.phone = Cxx(_phone);
   p.url = Cxx(_url);
+  // Empty values are dropped: the document treats an absent key and an empty
+  // value alike, and an editor clears a field by emptying it.
+  for (NSString* key in _extraValues) {
+    std::string value = Cxx(_extraValues[key]);
+    if (!value.empty()) p.extra[Cxx(key)] = std::move(value);
+  }
   return p;
 }
 
 - (nullable NSURL*)dialURL {
-  NSMutableString* digits = [NSMutableString string];
-  for (NSUInteger i = 0; i < _phone.length; ++i) {
-    const unichar c = [_phone characterAtIndex:i];
-    if (c >= '0' && c <= '9') {
-      [digits appendFormat:@"%C", c];
-    } else if (c == '+' && digits.length == 0) {
-      // Only in the leading position: a `+` in the middle of a number is
-      // punctuation somebody typed, not a country code.
-      [digits appendString:@"+"];
-    }
-  }
-  // A "number" with no digits in it is a note in the wrong column. Two is the
-  // floor rather than one because a single stray digit in a remark is far more
-  // likely than a one-digit telephone.
-  NSUInteger count = 0;
-  for (NSUInteger i = 0; i < digits.length; ++i) {
-    const unichar c = [digits characterAtIndex:i];
-    if (c >= '0' && c <= '9') ++count;
-  }
-  if (count < 2) return nil;
-  return [NSURL URLWithString:[@"tel:" stringByAppendingString:digits]];
+  return DialURL(_phone);
 }
 
 - (nullable NSURL*)webURL {
-  NSString* text = [_url stringByTrimmingCharactersInSet:
-                             NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  if (text.length == 0) return nil;
+  return WebURL(_url);
+}
 
-  NSURL* url = [NSURL URLWithString:text];
-  if (url != nil && url.scheme.length > 0) return url;
-
-  // A bare host gets `https://`, because "kiawahresort.com" is what a person
-  // types and `NSURL` returns it as a schemeless relative path that opens
-  // nothing. Anything with a scheme took the branch above.
-  //
-  // It has to look like a host first. Without that guard a telephone number
-  // typed into the website field becomes `https://8435550199`, offered as a
-  // link and opening nothing. A dot with something either side is the
-  // cheapest test separating a host from a number, a note or a half-typed
-  // word. It gates whether the shell offers a link, not what the document may
-  // hold: the text is stored verbatim and still shown in the editor.
-  const NSRange dot = [text rangeOfString:@"."];
-  if (dot.location == NSNotFound || dot.location == 0 ||
-      dot.location + 1 >= text.length)
-    return nil;
-  return [NSURL URLWithString:[@"https://" stringByAppendingString:text]];
+- (NSArray<PPPointExtra*>*)extrasWithFields:(NSArray<PPPointField*>*)fields
+                               includeEmpty:(BOOL)includeEmpty {
+  std::vector<fv::PointField> declared;
+  declared.reserve(fields.count);
+  for (PPPointField* f in fields) declared.push_back([f pointField]);
+  const std::vector<pippin::PointExtraRow> rows =
+      pippin::PointExtraRows(declared, [self mapPoint], includeEmpty);
+  NSMutableArray<PPPointExtra*>* out =
+      [NSMutableArray arrayWithCapacity:rows.size()];
+  for (const pippin::PointExtraRow& row : rows) {
+    [out addObject:[[PPPointExtra alloc]
+                       initWithField:[[PPPointField alloc]
+                                         initWithPointField:row.field]
+                               value:Str(row.value)]];
+  }
+  return [out copy];
 }
 
 - (NSString*)description {

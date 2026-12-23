@@ -18,10 +18,26 @@
 #include <vector>
 
 #include "fv_desk_style_rules.h"
+#include "fvkit/app/capabilities.h"
 #include "fvkit/overlay/manager.h"
 
 namespace fv {
 namespace desk {
+
+/// One row of an overlay's sublayer tree (`app::Sublayers`), flattened in
+/// depth-first order: a row's children follow it at `depth + 1`.
+struct SublayerRow {
+  std::string id;
+  std::string label;
+  std::string detail;
+  int depth = 0;
+  int shown = 2;  ///< 0 hidden, 1 some leaves shown, 2 shown
+  bool has_children = false;
+  std::vector<std::string> leaves;  ///< the leaf ids a click on this row's check box sets
+};
+
+/// Flattens `tree` into rows, a parent's state taken from its leaves.
+std::vector<SublayerRow> FlattenSublayers(const std::vector<app::SublayerNode>& tree);
 
 /// One row, top of the stack first.
 struct LayerRow {
@@ -37,6 +53,7 @@ struct LayerRow {
   bool top_most = false;  ///< pinned above the rest; cannot be moved below them
   std::string source;     ///< the file it comes from (`SplitSourceSpec`); empty without one
   std::vector<RuleRow> rules;  ///< a feature layer's style rules, top-drawn first
+  std::vector<SublayerRow> sublayers;  ///< an `app::Sublayers` overlay's tree, flattened
 };
 
 class LayersModel {

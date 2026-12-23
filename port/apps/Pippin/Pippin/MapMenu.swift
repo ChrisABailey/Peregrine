@@ -94,6 +94,10 @@ struct MapMenuButton: View, Equatable {
     let onImportCharts: (() -> Void)?
     /// Checks NOAA for chart updates; nil hides the item.
     let onCheckChartUpdates: (() -> Void)?
+    /// Opens the Map Packs sheet; nil hides the item.
+    let onMapPacks: (() -> Void)?
+    /// Opens the Layers sheet; nil hides the item, for data with no layers.
+    var onLayers: (() -> Void)? = nil
     /// Opens the settings sheet; nil hides the item. When present, the sheet
     /// owns symbol size and units and the menu leaves them out.
     let onSettings: (() -> Void)?
@@ -129,6 +133,12 @@ struct MapMenuButton: View, Equatable {
         if let onMapKey {
             entries.append(Entry(title: "Map Key", symbol: "list.bullet.rectangle",
                                  action: onMapKey))
+        }
+        if let onLayers {
+            entries.append(Entry(title: "Layers", symbol: "square.3.layers.3d", action: onLayers))
+        }
+        if let onMapPacks {
+            entries.append(Entry(title: "Map Packs", symbol: "map", action: onMapPacks))
         }
         if let onSettings {
             entries.append(Entry(title: "Settings", symbol: "gearshape", action: onSettings))
@@ -332,6 +342,8 @@ struct MapMenuButton: View, Equatable {
             && (a.onImportCharts == nil) == (b.onImportCharts == nil)
             && (a.onDownloadCharts == nil) == (b.onDownloadCharts == nil)
             && (a.onCheckChartUpdates == nil) == (b.onCheckChartUpdates == nil)
+            && (a.onMapPacks == nil) == (b.onMapPacks == nil)
+            && (a.onLayers == nil) == (b.onLayers == nil)
             && (a.onSettings == nil) == (b.onSettings == nil)
             && (a.onChartHelp == nil) == (b.onChartHelp == nil)
     }
@@ -528,6 +540,12 @@ struct AboutSheet: View {
     private static let encCredit: LocalizedStringKey =
         "Maps are rendered from NOAA Electronic Navigational Charts, available from [charts.noaa.gov](https://charts.noaa.gov)."
 
+    /// Osprey's feature layers are built from OpenStreetMap, whose licence requires the credit.
+    private static let layerCredit: LocalizedStringKey =
+        "Place layers from [OpenStreetMap](https://www.openstreetmap.org/copyright)"
+
+    @ObservedObject private var layerState = MapLayerState.shared
+
     private static let licence: LocalizedStringKey =
         "Built on [Peregrine](https://github.com/ChrisABailey/Peregrine), used under the GNU Lesser General Public License, version 3 or later. Copies of the licence ship inside this app and are available on the website."
 
@@ -553,6 +571,9 @@ struct AboutSheet: View {
                     // Markdown, so the link renders inside the sentence
                     // rather than as a URL bolted underneath.
                     Text(AppFlavor.current == .osprey ? Self.encCredit : Self.osmCredit)
+                    if AppFlavor.current == .osprey && !layerState.layers.isEmpty {
+                        Text(Self.layerCredit)
+                    }
                 }
                 // One section, because §4c binds the two paragraphs together.
                 Section {

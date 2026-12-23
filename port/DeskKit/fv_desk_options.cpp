@@ -5,6 +5,8 @@
 
 #include "fv_desk_options.h"
 
+#include <algorithm>
+
 #include "fv_desk_map_groups.h"
 #include "fv_desk_user_settings.h"
 #include "fvkit/log.h"
@@ -31,7 +33,8 @@ bool OptionsField::changed() const { return !app::SameValue(value, applied); }
 
 bool OptionsPage::AddPart(std::shared_ptr<app::Properties> props, const std::string& prefix,
                           std::function<void(const app::Properties&)> apply,
-                          const Settings& settings) {
+                          const Settings& settings,
+                          const std::vector<std::string>& shipped_defaults) {
   if (props == nullptr || props->Describe().empty()) return false;
   const size_t part = parts_.size();
   // The same load OverlaySession::Instantiate does, so the page opens on what
@@ -46,6 +49,9 @@ bool OptionsPage::AddPart(std::shared_ptr<app::Properties> props, const std::str
     f.spec = spec;
     if (!props->GetProperty(spec.key, &f.value).ok()) f.value = spec.default_value;
     f.applied = f.value;
+    f.shipped_default = spec.type == app::PropertyType::kPath &&
+                        std::find(shipped_defaults.begin(), shipped_defaults.end(), spec.key) !=
+                            shipped_defaults.end();
     fields_.push_back(std::move(f));
     field_part_.push_back(part);
 
@@ -78,7 +84,7 @@ std::unique_ptr<OptionsPage> OptionsPage::ForType(const app::OverlayTypeDesc& ty
   for (const MapOptionsSource& src : extra)
     if (src.group_id == type.id && src.make)
       page->AddPart(std::shared_ptr<app::Properties>(src.make()), src.prefix, src.apply,
-                    settings);
+                    settings, src.shipped_default_keys);
   if (page->fields_.empty()) return nullptr;
   return page;
 }
@@ -104,7 +110,7 @@ std::unique_ptr<OptionsPage> OptionsPage::ForMapGroup(const std::string& title,
   page->id_ = source.group_id;
   page->title_ = title;
   if (!page->AddPart(std::shared_ptr<app::Properties>(source.make()), source.prefix,
-                     source.apply, settings))
+                     source.apply, settings, source.shipped_default_keys))
     return nullptr;
   page->actions_ = source.actions;
   return page;
@@ -144,6 +150,7 @@ Status OptionsPage::Set(const std::string& key, const app::PropertyValue& value)
 
 Status OptionsPage::ResetToDefaults() {
   for (OptionsField& f : fields_) {
+    if (f.spec.type == app::PropertyType::kAction) continue;
     const Status s = Set(f.spec.key, f.spec.default_value);
     if (!s.ok()) return s;
   }
@@ -153,6 +160,7 @@ Status OptionsPage::ResetToDefaults() {
 void OptionsPage::Revert() {
   for (size_t i = 0; i < fields_.size(); ++i) {
     OptionsField& f = fields_[i];
+    if (f.spec.type == app::PropertyType::kAction) continue;
     parts_[field_part_[i]].prototype->SetProperty(f.spec.key, f.applied);
     f.value = f.applied;
   }

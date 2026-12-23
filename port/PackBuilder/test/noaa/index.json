@@ -1,0 +1,8 @@
+{
+ "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&interval=hilo&datum=MLLW&time_zone=gmt&units=metric&format=json&station=8667062&application=Peregrine&begin_date=20251230&end_date=20251231": "hilo-8667062-20251230-20251231.json",
+ "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&interval=hilo&datum=MLLW&time_zone=gmt&units=metric&format=json&station=8667062&application=Peregrine&begin_date=20260101&end_date=20261231": "hilo-8667062-20260101-20261231.json",
+ "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&interval=hilo&datum=MLLW&time_zone=gmt&units=metric&format=json&station=8667062&application=Peregrine&begin_date=20270101&end_date=20270102": "hilo-8667062-20270101-20270102.json",
+ "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations.json?type=tidepredictions": "stations-tidepredictions.json",
+ "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8665530.json?expand=tidepredoffsets": "station-8665530.json",
+ "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8667062.json?expand=tidepredoffsets": "station-8667062.json"
+}

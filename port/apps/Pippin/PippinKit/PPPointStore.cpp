@@ -14,6 +14,20 @@
 
 namespace pippin {
 
+std::vector<PointExtraRow> PointExtraRows(
+    const std::vector<fv::PointField>& fields, const fv::MapPoint& point,
+    bool include_empty) {
+  std::vector<PointExtraRow> rows;
+  rows.reserve(fields.size());
+  for (const fv::PointField& field : fields) {
+    auto it = point.extra.find(field.key);
+    std::string value = it != point.extra.end() ? it->second : std::string();
+    if (value.empty() && !include_empty) continue;
+    rows.push_back(PointExtraRow{field, std::move(value)});
+  }
+  return rows;
+}
+
 PointStore::PointStore(std::string seed_path, std::string document_path)
     : seed_path_(std::move(seed_path)),
       document_path_(std::move(document_path)),

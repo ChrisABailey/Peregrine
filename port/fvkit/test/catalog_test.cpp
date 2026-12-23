@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -396,6 +397,102 @@ TEST(CatalogSeriesIdentity, OldSchemaIsRebuiltAndSaysSo) {
   fs::remove(db);
 }
 
+// Schema 3 added coverage.source_path and coverage.tile_status; a schema-2
+// file is rebuilt like a schema-1 one, keeping its data sources.
+TEST(CatalogSeriesIdentity, Schema2IsRebuiltAsSchema3) {
+  fs::path db = fs::temp_directory_path() / "fvkit_catalog_schema2_test.sqlite";
+  fs::remove(db);
+  {
+    fv::detail::SqliteDb raw;
+    ASSERT_TRUE(raw.Open(db.string()).ok());
+    ASSERT_TRUE(raw.Exec("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
+                         "INSERT INTO meta VALUES('schema_version','2');"
+                         "CREATE TABLE data_sources("
+                         "  id INTEGER PRIMARY KEY, path TEXT NOT NULL,"
+                         "  format TEXT NOT NULL, priority INTEGER DEFAULT 0,"
+                         "  UNIQUE(path, format));"
+                         "INSERT INTO data_sources(path, format) VALUES('/twoscale/root','twoscale');"
+                         "CREATE TABLE map_series("
+                         "  id INTEGER PRIMARY KEY, format TEXT NOT NULL,"
+                         "  series_key TEXT NOT NULL, scale REAL, scale_units INTEGER,"
+                         "  scale_denom REAL, UNIQUE(format, series_key, scale, scale_units));"
+                         "CREATE TABLE coverage("
+                         "  id INTEGER PRIMARY KEY, data_source_id INTEGER NOT NULL,"
+                         "  series_id INTEGER NOT NULL, path TEXT NOT NULL,"
+                         "  ll_lat REAL, ll_lon REAL, ur_lat REAL, ur_lon REAL,"
+                         "  size_bytes INTEGER);"
+                         "CREATE VIRTUAL TABLE coverage_rtree"
+                         "  USING rtree(id, min_lon, max_lon, min_lat, max_lat);")
+                    .ok());
+  }
+
+  fv::ClearFormatRegistryForTest();
+  fv::FormatFactories f;
+  f.format_key = "twoscale";
+  f.make_enumerator = [] { return std::make_shared<TwoScaleStubEnumerator>(); };
+  ASSERT_TRUE(fv::RegisterFormat(f).ok());
+
+  fv::Catalog cat;
+  ASSERT_TRUE(cat.Open(db.string()).ok());
+  EXPECT_TRUE(cat.NeedsRescan());
+  std::string version;
+  ASSERT_TRUE(cat.Meta("schema_version", &version).ok());
+  EXPECT_EQ(version, "3");
+  int added = 0;
+  ASSERT_TRUE(cat.Scan(1, &added).ok());
+  EXPECT_EQ(added, 3);
+  std::vector<fv::CoverageRow> rows;
+  ASSERT_TRUE(cat.SelectByGeoRect(fv::GeoRect::World(), &rows).ok());
+  ASSERT_FALSE(rows.empty());
+  EXPECT_TRUE(rows[0].source_path.empty());
+  EXPECT_TRUE(rows[0].tile_status.empty());
+  fv::ClearFormatRegistryForTest();
+  fs::remove(db);
+}
+
+/// Yields one derived frame, to check the two schema-3 columns round-trip.
+class DerivedStubEnumerator : public fv::IFrameEnumerator {
+ public:
+  fv::Status Begin(const std::string&) override {
+    done_ = false;
+    return fv::Status::Ok();
+  }
+  bool Next(fv::FrameInfo* info) override {
+    if (done_) return false;
+    done_ = true;
+    *info = fv::FrameInfo();
+    info->path = "/tiles/kiawah.mbtiles";
+    info->bounds = fv::GeoRect{{32.5, -80.2}, {32.7, -79.9}};
+    info->series_key = "kiawah";
+    info->source_path = "/osm/kiawah.osm.pbf";
+    info->tile_status = "stale";
+    return true;
+  }
+
+ private:
+  bool done_ = false;
+};
+
+TEST(CatalogSeriesIdentity, SourcePathAndTileStatusRoundTrip) {
+  fv::ClearFormatRegistryForTest();
+  fv::FormatFactories f;
+  f.format_key = "derived";
+  f.make_enumerator = [] { return std::make_shared<DerivedStubEnumerator>(); };
+  ASSERT_TRUE(fv::RegisterFormat(f).ok());
+  fv::Catalog cat;
+  ASSERT_TRUE(cat.Open(":memory:").ok());
+  int64_t src = 0;
+  int added = 0;
+  ASSERT_TRUE(cat.AddDataSource("/osm", "derived", 0, &src).ok());
+  ASSERT_TRUE(cat.Scan(src, &added).ok());
+  std::vector<fv::CoverageRow> rows;
+  ASSERT_TRUE(cat.SelectByGeoRect(fv::GeoRect::World(), &rows).ok());
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].source_path, "/osm/kiawah.osm.pbf");
+  EXPECT_EQ(rows[0].tile_status, "stale");
+  fv::ClearFormatRegistryForTest();
+}
+
 class CatalogSynthetic : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -628,3 +725,82 @@ TEST(CatalogReal, EveryFrameInASeriesSharesThatSeriesScale) {
 }
 
 }  // namespace
+
+namespace {
+
+/// Yields `g_shrinking_keys` frames, one per series key, so a test can drop a series between scans.
+std::vector<std::string> g_shrinking_keys;
+
+class ShrinkingEnumerator : public fv::IFrameEnumerator {
+ public:
+  fv::Status Begin(const std::string& dir) override {
+    frames_.clear();
+    next_ = 0;
+    double lat = 10.0;
+    for (const std::string& key : g_shrinking_keys) {
+      fv::FrameInfo f;
+      f.path = dir + "/" + key + ".stub";
+      f.bounds = fv::GeoRect{{lat, 0.0}, {lat + 1.0, 1.0}};
+      f.series_key = key;
+      f.scale = 1000000.0;
+      f.scale_units = 0;
+      f.size_bytes = 1;
+      frames_.push_back(f);
+      lat += 2.0;
+    }
+    return fv::Status::Ok();
+  }
+  bool Next(fv::FrameInfo* info) override {
+    if (next_ >= frames_.size()) return false;
+    *info = frames_[next_++];
+    return true;
+  }
+
+ private:
+  std::vector<fv::FrameInfo> frames_;
+  size_t next_ = 0;
+};
+
+std::vector<std::string> SeriesKeys(const fv::Catalog& cat) {
+  std::vector<fv::SeriesRow> series;
+  EXPECT_TRUE(cat.Series(&series).ok());
+  std::vector<std::string> keys;
+  for (const fv::SeriesRow& s : series) keys.push_back(s.series_key);
+  std::sort(keys.begin(), keys.end());
+  return keys;
+}
+
+}  // namespace
+
+TEST(CatalogSeriesIdentity, ScanAndRemoveDeleteSeriesLeftWithoutCoverage) {
+  fv::ClearFormatRegistryForTest();
+  fv::FormatFactories f;
+  f.format_key = "shrink";
+  f.make_enumerator = [] { return std::make_shared<ShrinkingEnumerator>(); };
+  ASSERT_TRUE(fv::RegisterFormat(f).ok());
+  fv::Catalog cat;
+  ASSERT_TRUE(cat.Open(":memory:").ok());
+  int64_t a = 0, b = 0;
+  int added = 0;
+  ASSERT_TRUE(cat.AddDataSource("/a", "shrink", 0, &a).ok());
+  ASSERT_TRUE(cat.AddDataSource("/b", "shrink", 0, &b).ok());
+
+  g_shrinking_keys = {"buckhead", "kiawah", "shared"};
+  ASSERT_TRUE(cat.Scan(a, &added).ok());
+  g_shrinking_keys = {"shared", "other"};
+  ASSERT_TRUE(cat.Scan(b, &added).ok());
+  EXPECT_EQ(SeriesKeys(cat), (std::vector<std::string>{"buckhead", "kiawah", "other", "shared"}));
+
+  // The file behind "buckhead" is gone: the rescan drops its series.
+  g_shrinking_keys = {"kiawah", "shared"};
+  ASSERT_TRUE(cat.Scan(a, &added).ok());
+  EXPECT_EQ(SeriesKeys(cat), (std::vector<std::string>{"kiawah", "other", "shared"}));
+
+  // Removing source a drops "kiawah"; "shared" still has b's frame.
+  ASSERT_TRUE(cat.RemoveDataSource(a).ok());
+  EXPECT_EQ(SeriesKeys(cat), (std::vector<std::string>{"other", "shared"}));
+  std::vector<fv::CoverageRow> rows;
+  ASSERT_TRUE(cat.SelectByGeoRect(fv::GeoRect::World(), &rows).ok());
+  EXPECT_EQ(rows.size(), 2u);
+  fv::ClearFormatRegistryForTest();
+}

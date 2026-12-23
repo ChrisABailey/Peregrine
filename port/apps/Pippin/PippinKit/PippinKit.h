@@ -27,6 +27,7 @@
 #import <PippinKit/PPWind.h>
 #import <PippinKit/PPGuidance.h>
 #import <PippinKit/PPChartImport.h>
+#import <PippinKit/PPPacks.h>
 #import <PippinKit/PPTrip.h>
 #import <PippinKit/PPViewport.h>
 

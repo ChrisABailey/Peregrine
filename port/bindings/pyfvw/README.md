@@ -371,7 +371,7 @@ which data is read:
 src = pyfvw.vector.OsmVectorSource()
 src.open("TestData/OSM/mbtiles/us-south.mbtiles")
 style = pyfvw.vector.OsmStyleEngine()
-style.load_file("port/Osm/styles/peregrine-osm.json")   # a MapLibre GL style
+style.load_file("port/Osm/styles/osm-bike-style.json")   # a MapLibre GL style
 
 # The zoom<->scale relation is latitude-dependent and BOTH halves derive it.
 # Give the style engine the viewport's centre latitude and the same pixel
@@ -648,6 +648,13 @@ none and keeps its area fills transparent; `port/Osm/styles/peregrine-osm-overla
 worked example. `scene_margin`, `simplify_pixels`, `symbol_scale`, `device_dpi`,
 `label_reference_scale` and `max_draw_features` forward to the renderer and survive a source or
 style change.
+
+**An overlay lists parts of itself in the layer manager by DEFINING `sublayers`.** It returns a
+tree of `app.SublayerNode(id, label, shown=True, detail="", children=[])`; the panel draws each
+row with a check box, a parent's box on, off or mixed from its leaves. A click calls
+`set_sublayers_shown(ids, shown)` with every leaf under the clicked row. When the tree itself
+changes (a rescan), call `self.host.sublayers_changed()`. `port/packages/coverage-overlay` is
+the worked example: catalog series by map type, product and scale, from `self.host.series()`.
 
 A long search can run on a worker thread — `search()` releases the GIL — and be cut short by the
 next keystroke with `app.CancelFlag`:

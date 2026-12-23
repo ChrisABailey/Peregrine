@@ -100,6 +100,7 @@ struct SearchRow {
   GeoPoint position;
   GeoRect bounds;
   double distance_m = 0.0;
+  bool house_number_dropped = false;  ///< found without the leading house number
 };
 
 /// Metres between two positions on a tangent plane through `a` (WGS-84 mean radius).

@@ -431,14 +431,18 @@ function write_to_transportation_layer(minzoom, highway_class, subclass, ramp, s
 			Attribute("surface", "unpaved", surfaceMinzoom)
 		end
 		if Holds("access") then Attribute("access", Find("access"), accessMinzoom) end
-		if Holds("bicycle") then Attribute("bicycle", Find("bicycle"), accessMinzoom) end
+		if Holds("bicycle") then
+			-- A style tells a designated path from a footpath by this tag, so it
+			-- goes as far out as the path does.
+			Attribute("bicycle", Find("bicycle"), IsBikeTrail() and BIKE_TRAIL_MINZOOM or accessMinzoom)
+		end
 		if Holds("foot") then Attribute("foot", Find("foot"), accessMinzoom) end
 		if Holds("horse") then Attribute("horse", Find("horse"), accessMinzoom) end
 		AttributeBoolean("toll", Find("toll") == "yes", accessMinzoom)
 		if Find("expressway") == "yes" then AttributeBoolean("expressway", true, 7) end
 		if Holds("mtb_scale") then Attribute("mtb_scale", Find("mtb:scale"), 10) end
 		local cycleway = CyclewayOnRoad()
-		if cycleway then Attribute("cycleway", cycleway, 12) end
+		if cycleway then Attribute("cycleway", cycleway, cycleway=="track" and BIKE_TRACK_MINZOOM or 12) end
 		-- Only when posted: the style reads an absent maxspeed as the class default.
 		local maxspeed = PostedSpeedKph(Find("maxspeed"))
 		if maxspeed then AttributeInteger("maxspeed", maxspeed, 12) end
@@ -460,6 +464,20 @@ function write_to_transportation_layer(minzoom, highway_class, subclass, ramp, s
 			if route_name and route_name ~= "" then Attribute("name", route_name) end
 		end
 	end
+end
+
+-- Lowest zoom of a dedicated bike trail, and of the attribute for a protected
+-- track along a road. These match bike-trail and bike-track in osm-bike-style.json.
+BIKE_TRAIL_MINZOOM = 8
+BIKE_TRACK_MINZOOM = 10
+
+-- True for a way set aside for bicycles off the road: highway=cycleway, or a path
+-- or track signed bicycle=designated. bicycle=yes only permits riding, and covers
+-- many sidewalks, so it does not count.
+function IsBikeTrail()
+	local highway = Find("highway")
+	if highway == "cycleway" then return true end
+	return (pathValues[highway] or highway == "track") and Find("bicycle") == "designated"
 end
 
 -- The strongest on-road bicycle provision among cycleway, cycleway:both,
@@ -617,6 +635,7 @@ function way_function()
 			subclass = h
 			h = "path"
 		end
+		if not is_area and IsBikeTrail() then minzoom = BIKE_TRAIL_MINZOOM end
 
 		-- Links (ramp)
 		local ramp=false

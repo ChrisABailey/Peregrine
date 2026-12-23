@@ -297,6 +297,8 @@ class RoadGraphOverlay : public Overlay,
   const std::vector<uint32_t>& band_counts() const { return band_counts_; }
 
   Status OnDraw(const MapProjection& proj, ICanvas& canvas) override;
+  /// The draw itself; `OnDraw` wraps it to keep the hit-test state through an inset draw.
+  Status DrawView(const MapProjection& proj, ICanvas& canvas);
 
   // --- click to inspect ----------------------------------------------------
 

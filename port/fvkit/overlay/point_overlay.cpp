@@ -10,16 +10,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <tuple>
 
 #include "fvkit/overlay/manager.h"
 #include "fvkit/overlay/point_edit.h"
 #include "fvkit/detail/sqlite.h"
 #include "fvkit/tools/png_io.h"
 #include "fvkit/tools/png_write.h"
+
+#include <nlohmann/json.hpp>
 
 namespace fv {
 
@@ -28,14 +32,13 @@ namespace {
 // One file, one schema. `meta` carries the document's own name so an overlay
 // can rename itself to what the author called the set rather than to a path.
 //
-// SCHEMA 2 adds `symbols` and `points.symbol_id`; SCHEMA 3 adds
-// `points.phone` and `points.url`. The version is REPLACEd rather than
-// IGNOREd on write because a save rewrites the whole document — a schema-1
-// file saved by this build IS a schema-3 file, and leaving the row saying 1
-// would make the number a lie the next reader believes.
+// Schema 2 adds `symbols` and `points.symbol_id`; schema 3 adds
+// `points.phone` and `points.url`; schema 4 adds `fields` and `points.extra`.
+// The version is replaced on write because a save rewrites the whole
+// document in the current schema.
 const char kSchema[] =
     "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);"
-    "INSERT OR REPLACE INTO meta VALUES('schema_version','3');"
+    "INSERT OR REPLACE INTO meta VALUES('schema_version','4');"
     "CREATE TABLE IF NOT EXISTS points("
     "  id INTEGER PRIMARY KEY,"
     "  name TEXT NOT NULL DEFAULT '',"
@@ -48,7 +51,14 @@ const char kSchema[] =
     "  remarks TEXT NOT NULL DEFAULT '',"
     "  symbol_id INTEGER NOT NULL DEFAULT 0,"
     "  phone TEXT NOT NULL DEFAULT '',"
-    "  url TEXT NOT NULL DEFAULT '');"
+    "  url TEXT NOT NULL DEFAULT '',"
+    "  extra TEXT NOT NULL DEFAULT '{}');"
+    // Extra field declarations, shown in `ord` order.
+    "CREATE TABLE IF NOT EXISTS fields("
+    "  key TEXT PRIMARY KEY,"
+    "  label TEXT NOT NULL DEFAULT '',"
+    "  type TEXT NOT NULL DEFAULT 'text',"
+    "  ord INTEGER NOT NULL DEFAULT 0);"
     // The artwork, once per symbol however many points wear it. `name` is
     // UNIQUE so a palette assembled twice from the same icon set converges
     // rather than doubling, and it is the handle a human writes INSERTs
@@ -82,15 +92,70 @@ Status AddColumnIfMissing(detail::SqliteDb& db, const char* column,
   return db.Exec(alter.c_str());
 }
 
-// Schema 1 -> 2 -> 3, in one pass. Each step is independent: a schema-2
-// document needs only the last two, and asking for a column it already has
-// costs one prepare.
+/// Adds every column later than schema 1 that `points` lacks.
 Status MigrateColumns(detail::SqliteDb& db) {
   Status s = AddColumnIfMissing(db, "symbol_id", "INTEGER NOT NULL DEFAULT 0");
   if (!s.ok()) return s;
   s = AddColumnIfMissing(db, "phone", "TEXT NOT NULL DEFAULT ''");
   if (!s.ok()) return s;
-  return AddColumnIfMissing(db, "url", "TEXT NOT NULL DEFAULT ''");
+  s = AddColumnIfMissing(db, "url", "TEXT NOT NULL DEFAULT ''");
+  if (!s.ok()) return s;
+  return AddColumnIfMissing(db, "extra", "TEXT NOT NULL DEFAULT '{}'");
+}
+
+/// The `extra` column's JSON for `values`, empty values left out. A number
+/// field's value that parses whole as a finite number is written as a JSON
+/// number so `json_extract` compares it as one.
+std::string ExtraToJson(const std::map<std::string, std::string>& values,
+                        const std::vector<PointField>& fields) {
+  nlohmann::json j = nlohmann::json::object();
+  for (const auto& [key, value] : values) {
+    if (value.empty()) continue;
+    bool is_number = false;
+    for (const PointField& f : fields) {
+      if (f.key == key) {
+        is_number = f.type == PointFieldType::kNumber;
+        break;
+      }
+    }
+    if (is_number) {
+      char* end = nullptr;
+      const double d = std::strtod(value.c_str(), &end);
+      if (end != value.c_str() && *end == '\0' && std::isfinite(d)) {
+        if (d == std::floor(d) && std::fabs(d) < 9e15) {
+          j[key] = static_cast<int64_t>(d);
+        } else {
+          j[key] = d;
+        }
+        continue;
+      }
+    }
+    j[key] = value;
+  }
+  return j.dump();
+}
+
+/// Parses the `extra` column. Strings are kept, numbers and booleans become
+/// text, anything else (and a column that is not a JSON object) is dropped.
+std::map<std::string, std::string> ExtraFromJson(const std::string& text) {
+  std::map<std::string, std::string> out;
+  const nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+  if (!j.is_object()) return out;
+  for (auto it = j.begin(); it != j.end(); ++it) {
+    const nlohmann::json& v = it.value();
+    if (v.is_string()) {
+      out[it.key()] = v.get<std::string>();
+    } else if (v.is_number_integer()) {
+      out[it.key()] = std::to_string(v.get<int64_t>());
+    } else if (v.is_number()) {
+      char buf[32];
+      std::snprintf(buf, sizeof(buf), "%.15g", v.get<double>());
+      out[it.key()] = buf;
+    } else if (v.is_boolean()) {
+      out[it.key()] = v.get<bool>() ? "true" : "false";
+    }
+  }
+  return out;
 }
 
 // How much of the badge the icon is allowed to cover. A square tile inscribed
@@ -357,6 +422,55 @@ const MapPoint* PointOverlay::Find(int64_t id) const {
 }
 
 // ---------------------------------------------------------------------------
+// Extra fields
+// ---------------------------------------------------------------------------
+
+const char* ToString(PointFieldType type) {
+  switch (type) {
+    case PointFieldType::kNumber: return "number";
+    case PointFieldType::kDate: return "date";
+    case PointFieldType::kUrl: return "url";
+    case PointFieldType::kPhone: return "phone";
+    case PointFieldType::kText: break;
+  }
+  return "text";
+}
+
+PointFieldType PointFieldTypeFromString(const std::string& name) {
+  if (name == "number") return PointFieldType::kNumber;
+  if (name == "date") return PointFieldType::kDate;
+  if (name == "url") return PointFieldType::kUrl;
+  if (name == "phone") return PointFieldType::kPhone;
+  return PointFieldType::kText;
+}
+
+void PointOverlay::SetFields(std::vector<PointField> fields) {
+  fields_ = std::move(fields);
+  set_dirty(true);
+}
+
+bool PointOverlay::AddField(PointField field) {
+  if (field.key.empty()) return false;
+  for (PointField& f : fields_) {
+    if (f.key == field.key) {
+      f = std::move(field);
+      set_dirty(true);
+      return true;
+    }
+  }
+  fields_.push_back(std::move(field));
+  set_dirty(true);
+  return true;
+}
+
+const PointField* PointOverlay::FindField(const std::string& key) const {
+  for (const PointField& f : fields_) {
+    if (f.key == key) return &f;
+  }
+  return nullptr;
+}
+
+// ---------------------------------------------------------------------------
 // The symbol palette
 // ---------------------------------------------------------------------------
 
@@ -519,6 +633,15 @@ BuiltinSymbolLibrary* PointOverlay::LibraryFor(const FvColor& c) {
 }
 
 Status PointOverlay::OnDraw(const MapProjection& proj, ICanvas& canvas) {
+  if (!proj.Inset()) return DrawView(proj, canvas);
+  // An inset (the magnifier) leaves the main view's hit-test state as it was.
+  auto keep = std::make_tuple(last_proj_, have_proj_);
+  const Status s = DrawView(proj, canvas);
+  std::tie(last_proj_, have_proj_) = std::move(keep);
+  return s;
+}
+
+Status PointOverlay::DrawView(const MapProjection& proj, ICanvas& canvas) {
   if (!proj.Ready()) return Status::Error(kInvalidArg, "projection not ready");
   const PixelSize surf = proj.SurfaceSize();
   // Kept for the input SPI, which carries no projection: a click has to become
@@ -695,6 +818,7 @@ Status PointOverlay::DrawMarker(GeoDraw& draw, const MapPoint& p, double sx,
 Status PointOverlay::FileNew() {
   points_.clear();
   symbols_.clear();
+  fields_.clear();
   InvalidateSymbolLibrary();
   selected_ = 0;
   next_id_ = 1;
@@ -712,6 +836,7 @@ Status PointOverlay::FileNew() {
 Status PointOverlay::ReadFile(const std::string& spec,
                               std::vector<MapPoint>* out,
                               std::vector<PointSymbol>* out_symbols,
+                              std::vector<PointField>* out_fields,
                               std::string* doc_name) const {
   detail::SqliteDb db;
   Status s = db.OpenReadOnly(spec);
@@ -745,7 +870,8 @@ Status PointOverlay::ReadFile(const std::string& spec,
                   " elevation_ft, remarks, ") +
       (has_symbols ? "symbol_id" : "0") + ", " +
       (has_column("phone") ? "phone" : "''") + ", " +
-      (has_column("url") ? "url" : "''") + " FROM points ORDER BY id";
+      (has_column("url") ? "url" : "''") + ", " +
+      (has_column("extra") ? "extra" : "'{}'") + " FROM points ORDER BY id";
 
   detail::SqliteStmt q;
   s = q.Prepare(db, select.c_str());
@@ -768,6 +894,7 @@ Status PointOverlay::ReadFile(const std::string& spec,
     p.symbol_id = q.ColInt64(10);  // the literal 0 on a schema-1 document
     p.phone = q.ColText(11);
     p.url = q.ColText(12);
+    p.extra = ExtraFromJson(q.ColText(13));
     out->push_back(std::move(p));
   }
   if (!step.ok()) return step;
@@ -808,6 +935,22 @@ Status PointOverlay::ReadFile(const std::string& spec,
     sq.Finalize();
   }
 
+  // Extra field declarations; absent before schema 4.
+  detail::SqliteStmt fq;
+  if (fq.Prepare(db, "SELECT key, label, type FROM fields ORDER BY ord, rowid").ok()) {
+    Status field_step;
+    while (fq.Step(&field_step)) {
+      PointField f;
+      f.key = fq.ColText(0);
+      if (f.key.empty()) continue;
+      f.label = fq.ColText(1);
+      f.type = PointFieldTypeFromString(fq.ColText(2));
+      out_fields->push_back(std::move(f));
+    }
+    if (!field_step.ok()) return field_step;
+    fq.Finalize();
+  }
+
   detail::SqliteStmt meta;
   if (meta.Prepare(db, "SELECT value FROM meta WHERE key='name'").ok()) {
     if (meta.Step()) *doc_name = meta.ColText(0);
@@ -818,12 +961,14 @@ Status PointOverlay::ReadFile(const std::string& spec,
 Status PointOverlay::FileOpen(const std::string& spec) {
   std::vector<MapPoint> loaded;
   std::vector<PointSymbol> palette;
+  std::vector<PointField> fields;
   std::string doc_name;
-  Status s = ReadFile(spec, &loaded, &palette, &doc_name);
+  Status s = ReadFile(spec, &loaded, &palette, &fields, &doc_name);
   if (!s.ok()) return s;
 
   points_ = std::move(loaded);
   symbols_ = std::move(palette);
+  fields_ = std::move(fields);
   InvalidateSymbolLibrary();
   selected_ = 0;
   next_id_ = 1;
@@ -853,7 +998,8 @@ Status PointOverlay::FileSaveAs(const std::string& spec, int format_index) {
   if (!s.ok()) return s;
   // One transaction, so a failed write leaves the previous document intact
   // rather than half of it.
-  s = db.Exec("BEGIN IMMEDIATE; DELETE FROM points; DELETE FROM symbols;");
+  s = db.Exec(
+      "BEGIN IMMEDIATE; DELETE FROM points; DELETE FROM symbols; DELETE FROM fields;");
   if (!s.ok()) return s;
 
   // The palette goes in FIRST so that a document is never, even mid-
@@ -889,8 +1035,8 @@ Status PointOverlay::FileSaveAs(const std::string& spec, int format_index) {
   s = ins.Prepare(db,
                   "INSERT INTO points(id, name, lat, lon, shape, size_px,"
                   " color, category, elevation_ft, remarks, symbol_id,"
-                  " phone, url)"
-                  " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+                  " phone, url, extra)"
+                  " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   if (!s.ok()) {
     db.Exec("ROLLBACK;");
     return s;
@@ -910,6 +1056,7 @@ Status PointOverlay::FileSaveAs(const std::string& spec, int format_index) {
     ins.BindInt64(11, p.symbol_id);
     ins.BindText(12, p.phone);
     ins.BindText(13, p.url);
+    ins.BindText(14, ExtraToJson(p.extra, fields_));
     Status step;
     ins.Step(&step);
     if (!step.ok()) {
@@ -918,6 +1065,27 @@ Status PointOverlay::FileSaveAs(const std::string& spec, int format_index) {
     }
   }
   ins.Finalize();
+
+  detail::SqliteStmt field_ins;
+  s = field_ins.Prepare(db, "INSERT INTO fields(key, label, type, ord) VALUES(?,?,?,?)");
+  if (!s.ok()) {
+    db.Exec("ROLLBACK;");
+    return s;
+  }
+  for (size_t i = 0; i < fields_.size(); ++i) {
+    field_ins.Reset();
+    field_ins.BindText(1, fields_[i].key);
+    field_ins.BindText(2, fields_[i].label);
+    field_ins.BindText(3, ToString(fields_[i].type));
+    field_ins.BindInt64(4, static_cast<int64_t>(i));
+    Status step;
+    field_ins.Step(&step);
+    if (!step.ok()) {
+      db.Exec("ROLLBACK;");
+      return step;
+    }
+  }
+  field_ins.Finalize();
 
   detail::SqliteStmt meta;
   s = meta.Prepare(db, "INSERT OR REPLACE INTO meta VALUES('name', ?)");
@@ -1029,7 +1197,20 @@ void PointOverlay::Search(const app::SearchQuery& q,
     // words a search shows and the words a snap offers are the same words.
     const std::string& label = !mp.name.empty() ? mp.name : mp.category;
     int quality = 0;
-    if (!app::SearchTextAccepts(q, label, &quality)) continue;
+    const PointField* matched_field = nullptr;
+    if (!app::SearchTextAccepts(q, label, &quality)) {
+      for (const PointField& f : fields_) {
+        if (f.type != PointFieldType::kText) continue;
+        const auto v = mp.extra.find(f.key);
+        if (v != mp.extra.end() && app::SearchTextAccepts(q, v->second, nullptr)) {
+          matched_field = &f;
+          break;
+        }
+      }
+      if (matched_field == nullptr) continue;
+      // Ranked below any label hit: the title shown is not the text that matched.
+      quality = 2;
+    }
 
     app::SearchResult r;
     r.overlay = this;
@@ -1048,6 +1229,11 @@ void PointOverlay::Search(const app::SearchQuery& q,
     r.detail = "point";
     if (!mp.category.empty() && mp.category != r.title) {
       r.detail += " \xc2\xb7 " + mp.category;  // a middle dot
+    }
+    if (matched_field != nullptr) {
+      r.detail += " \xc2\xb7 " +
+                  (matched_field->label.empty() ? matched_field->key : matched_field->label) +
+                  ": " + mp.extra.at(matched_field->key);
     }
     out.push_back(std::move(r));
   }
@@ -1101,6 +1287,10 @@ std::optional<app::ItemInfoSheet> PointOverlay::InfoAt(const MapProjection& proj
   row("Point", "Remarks", mp.remarks);
   row("Point", "Phone", mp.phone);
   row("Point", "URL", mp.url);
+  for (const PointField& f : fields_) {
+    const auto v = mp.extra.find(f.key);
+    if (v != mp.extra.end()) row("Point", (f.label.empty() ? f.key : f.label).c_str(), v->second);
+  }
   row("Point", "Layer", Name());
   sheet.edit_label = "Edit Point\xE2\x80\xA6";
   sheet.select = [this, id] { SetSelected(id); };

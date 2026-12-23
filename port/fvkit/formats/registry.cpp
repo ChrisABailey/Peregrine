@@ -12,6 +12,7 @@
 #include "fvkit/formats/cadrg.h"
 #include "fvkit/formats/dted.h"
 #include "fvkit/formats/dted_shaded.h"
+#include "fvkit/formats/frame_metadata.h"
 #include "fvkit/formats/geotiff.h"
 #include "fvkit/formats/geotiff_dem.h"
 #include "fvkit/formats/lidar_shaded.h"
@@ -62,6 +63,7 @@ void RegisterBuiltinFormats() {
     dted.make_elevation_source = [](const std::string& root_dir) {
       return std::make_shared<DtedElevationSource>(root_dir);
     };
+    dted.describe_frame = DescribeDtedFrame;
     RegisterFormat(dted);
   }
   if (FindFormat("geotiff") == nullptr) {
@@ -73,6 +75,7 @@ void RegisterBuiltinFormats() {
     gtif.make_raster_source = [] {
       return std::make_shared<GeoTiffRasterSource>();
     };
+    gtif.describe_frame = DescribeGeoTiffFrame;
     RegisterFormat(gtif);
   }
   if (FindFormat("cadrg") == nullptr) {
@@ -84,6 +87,7 @@ void RegisterBuiltinFormats() {
     cadrg.make_raster_source = [] {
       return std::make_shared<CadrgRasterSource>();
     };
+    cadrg.describe_frame = DescribeCadrgFrame;
     RegisterFormat(cadrg);
   }
   if (FindFormat("gpkg") == nullptr) {
@@ -93,6 +97,7 @@ void RegisterBuiltinFormats() {
     gpkg.make_raster_source = [] {
       return std::make_shared<TilePackRasterSource>();
     };
+    gpkg.describe_frame = DescribeTilePackFrame;
     RegisterFormat(gpkg);
   }
   if (FindFormat("dted-shaded") == nullptr) {
@@ -106,6 +111,7 @@ void RegisterBuiltinFormats() {
     shaded.make_raster_source = [] {
       return std::make_shared<DtedShadedRasterSource>();
     };
+    shaded.describe_frame = DescribeDtedFrame;
     RegisterFormat(shaded);
   }
   if (FindFormat("lidar") == nullptr) {

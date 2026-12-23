@@ -10,8 +10,19 @@
 // Updates are local, from the app, which the background location mode keeps
 // running for the length of the ride; there is no push token.
 
-import ActivityKit
 import Foundation
+
+#if targetEnvironment(macCatalyst)
+/// Mac Catalyst has no Live Activities; every call does nothing.
+@MainActor
+final class RideActivity {
+    func endStale() {}
+    func show(_ content: RideActivityContent, now: Date = Date()) {}
+    func arrive() {}
+    func end() {}
+}
+#else
+import ActivityKit
 
 @MainActor
 final class RideActivity {
@@ -79,3 +90,4 @@ final class RideActivity {
         }
     }
 }
+#endif

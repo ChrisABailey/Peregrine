@@ -119,6 +119,16 @@ class RouteEditSession;
 /// `route_coloring` property's choice indices.
 enum class RouteColoring { kPlain = 0, kSlope = 1, kPathType = 2 };
 
+/// The route drawn while a waypoint of a calculated route is dragged: the
+/// previous plan's legs with the ones touching the dragged waypoint replaced.
+/// A `pending` leg has no road result yet and holds the straight line between
+/// its stops, drawn in `RouteOverlay::kGhostColor`.
+struct RouteDragPreview {
+  std::vector<std::vector<GeoPoint>> legs;
+  std::vector<bool> pending;  ///< One per leg.
+  bool is_bicycle = false;    ///< Dashed, as the plan it previews.
+};
+
 class RouteOverlay : public Overlay,
                      public app::Persistence,
                      public app::HitTest,
@@ -287,7 +297,8 @@ class RouteOverlay : public Overlay,
   // Attach a planner and route. `planner` is BORROWED — a shell owns one
   // planner (one graph, one rule file) and hands it to every route overlay it
   // opens, which is the whole reason the graph is not loaded in here.
-  void SetPlanner(const RoutePlanner* planner) { planner_ = planner; }
+  // Changing it waits for a drag replan still running on the old planner.
+  void SetPlanner(const RoutePlanner* planner);
   const RoutePlanner* planner() const { return planner_; }
 
   // Plan over the current waypoints and keep the answer to draw. `options`
@@ -297,6 +308,21 @@ class RouteOverlay : public Overlay,
   // a through route — the same answer `follow_roads` gives — and the plan is
   // still kept and still drawn, because the fallback legs are worth seeing.
   bool FollowRoads(RoutePlanOptions options = RoutePlanOptions{});
+
+  /// `options` with the document's profile, beach and avoid-hills settings
+  /// filled in where it leaves them unset: what `FollowRoads` plans with.
+  RoutePlanOptions PlanOptionsFor(RoutePlanOptions options) const;
+
+  /// Puts back a plan taken from `plan()` for the current waypoints, with no
+  /// replan (a cancelled drag). A plan with no legs clears the roads.
+  void RestorePlan(RoutePlan plan);
+
+  /// The live-drag picture, drawn as the route in place of the straight legs
+  /// while there is no plan. `ClearRoads` (and so any waypoint edit) drops it.
+  void SetDragPreview(RouteDragPreview preview);
+  void ClearDragPreview();
+  bool has_drag_preview() const { return has_drag_preview_; }
+  const RouteDragPreview& drag_preview() const { return drag_preview_; }
 
   // Back to straight legs. What Esc does in route.py.
   void ClearRoads();
@@ -321,6 +347,8 @@ class RouteOverlay : public Overlay,
   // --- drawing -------------------------------------------------------------
 
   Status OnDraw(const MapProjection& proj, ICanvas& canvas) override;
+  /// The draw itself; `OnDraw` wraps it to keep the hit-test state through an inset draw.
+  Status DrawView(const MapProjection& proj, ICanvas& canvas);
 
   // One authored symbol pixel per device unit. See the note at the top of this
   // header: a route's markers are the APP's furniture and take the app's unit,
@@ -502,6 +530,8 @@ class RouteOverlay : public Overlay,
   bool has_plan_ = false;
   RoutePlan detour_;
   bool has_detour_ = false;
+  RouteDragPreview drag_preview_;
+  bool has_drag_preview_ = false;
 
   std::string selected_;
   bool show_labels_ = true;

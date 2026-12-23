@@ -58,6 +58,7 @@ struct DeskSearchRow {
   GeoPoint position;
   GeoRect bounds;      ///< degenerate for a point
   double distance_m = 0.0;  ///< from `near`, 0 without one
+  bool house_number_dropped = false;  ///< found without the leading house number
 };
 
 /// What one search is asked over. Pointers are borrowed for the call.
@@ -72,6 +73,9 @@ struct DeskSearchInput {
   bool map_view_only = true;
   size_t max_results = 50;  ///< per group
   std::string enc_dir;      ///< S-52 library, for an ENC base map
+  /// Retry without a leading house number when nothing matches as typed
+  /// (`app::SearchQuery::house_number_fallback`).
+  bool house_number_fallback = true;
 };
 
 /// What the last search could not do, for the dialog's status line.
@@ -81,6 +85,7 @@ struct DeskSearchNotes {
   bool map_searched = false;  ///< a vector base map was asked
   bool map_used_index = false;  ///< it answered from its name index
   bool map_is_raster = false;   ///< the map on screen has no features to search
+  bool house_number_dropped = false;  ///< the rows answer the text without its house number
 };
 
 /// Parses `text` as a location on WGS-84 (decimal degrees, DMS, MGRS).
@@ -116,12 +121,16 @@ class DeskSearch {
 
   /// Rows grouped Location, Overlays, Roads, Map. Empty text finds nothing.
   /// A road found by both the graph and the base map is listed once, under
-  /// Roads, and a base-map name in several touching pieces once.
+  /// Roads, and a base-map name in several touching pieces once. When nothing
+  /// matches and the text starts with a house number, the search runs again
+  /// without it and `notes().house_number_dropped` is set.
   std::vector<DeskSearchRow> Search(const DeskSearchInput& in);
 
   const DeskSearchNotes& notes() const { return notes_; }
 
  private:
+  /// One text search over every group, deduped; no coordinate parse or fallback.
+  std::vector<DeskSearchRow> SearchText(const DeskSearchInput& in, const std::string& text);
   void SearchRoads(const DeskSearchInput& in, const app::SearchQuery& q,
                    std::vector<DeskSearchRow>* out);
   void SearchMap(const DeskSearchInput& in, const app::SearchQuery& q,

@@ -11,17 +11,21 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 #include "fv_desk_base_map.h"
 #include "fv_desk_fake.h"
 #include "fv_desk_map_options.h"
 #include "fv_enc_format.h"
 #include "fv_osm_format.h"
+#include "fv_osm_provenance.h"
+#include "fv_desk_vector_map.h"
 #include "fvkit/canvas/cpu_canvas.h"
 #include "fvkit/catalog/catalog.h"
 #include "fvkit/formats/registry.h"
@@ -174,7 +178,7 @@ TEST(VectorMapOptions, PagesFollowTheGroupTableAndRejectBadDepths) {
   auto model = fake.desk().MapOptions();
   std::vector<std::string> ids;
   for (const auto& p : model->pages()) ids.push_back(p->id());
-  EXPECT_EQ(ids, (std::vector<std::string>{"elevation", "osm", "enc", "dnc", "data"}));
+  EXPECT_EQ(ids, (std::vector<std::string>{"elevation", "osm", "enc", "dnc", "magnifier", "data"}));
   fv::desk::OptionsPage* enc = model->Page("enc");
   ASSERT_NE(enc, nullptr);
   EXPECT_EQ(enc->Set("mariner.safety_contour", PropertyValue::String("deep")).code,
@@ -390,4 +394,175 @@ TEST(VectorBaseMap, HoverNamesWhatTheLastRenderDrew) {
   EXPECT_GE(described, named);
 }
 
+// Map Info lists the whole stack under a point, topmost first, with every tag
+// the tile carries; somewhere on Kiawah a feature sits on top of another.
+TEST(VectorBaseMap, FeaturesAtListsTheStackWithItsTags) {
+  const std::string file = TestData("OSM/kiawah.mbtiles");
+  if (file.empty()) GTEST_SKIP() << "no testdata/OSM/kiawah.mbtiles";
+  ConfigGuard guard;
+  VectorMapConfig c;
+  c.osm_style = FV_OSM_STYLE_JSON;
+  fv::desk::SetVectorMapConfig(c);
+  VectorFixture f;
+  ASSERT_NO_FATAL_FAILURE(f.Load(file, "osm", ""));
+  BaseMapRenderer r;
+  r.SetCatalog(f.catalog);
+  EXPECT_TRUE(r.FeaturesAt(fv::PixelPoint{10, 10}, 8, 40).empty());  // nothing drawn yet
+  const auto v = fv::view::Viewport::Make(f.Middle(), 12000).WithSurface(600, 400, 2.0, 0.25);
+  fv::CpuCanvas canvas(v.PixelWidth(), v.PixelHeight());
+  ASSERT_TRUE(r.Render(v, f.product, canvas).ok());
+  size_t deepest = 0;
+  bool tagged = false;
+  for (int y = 0; y < v.PixelHeight(); y += 8) {
+    for (int x = 0; x < v.PixelWidth(); x += 8) {
+      const auto stack = r.FeaturesAt(fv::PixelPoint{x, y}, 8, 3);
+      EXPECT_LE(stack.size(), 3u);
+      deepest = std::max(deepest, stack.size());
+      for (const fv::FeatureDescription& d : stack) {
+        EXPECT_FALSE(d.layer_name.empty());
+        EXPECT_FALSE(d.source_note.empty());
+        tagged = tagged || !d.attributes.empty();
+      }
+    }
+  }
+  EXPECT_GE(deepest, 2u);
+  EXPECT_TRUE(tagged);
+}
+
+/// The colour at the canvas's top-left pixel, where a background-only style shows.
+fv::FvColor Corner(const fv::CpuCanvas& c) {
+  const unsigned char* px = c.Buffer().Data();
+  return fv::FvColor{px[0], px[1], px[2], px[3]};
+}
+
+/// Writes a GL style whose only layer is a background of `color`.
+void WriteBackgroundStyle(const std::string& path, const std::string& color) {
+  std::ofstream(path) << R"({"version":8,"name":"t","layers":[{"id":"bg","type":"background",)"
+                         R"("paint":{"background-color":")"
+                      << color << R"("}}]})";
+}
+
+// The style is read once: a sheet rewritten on disk draws only after
+// ReloadOsmStyle, and one that no longer parses leaves the last good one drawn.
+TEST(VectorBaseMap, AnOsmStyleRewrittenOnDiskDrawsAfterReload) {
+  const std::string file = TestData("OSM/kiawah.mbtiles");
+  if (file.empty()) GTEST_SKIP() << "no testdata/OSM/kiawah.mbtiles";
+  ConfigGuard guard;
+  VectorFixture f;
+  const std::string style = f.scratch.Path("style.json");
+  WriteBackgroundStyle(style, "#ff0000");
+  VectorMapConfig c;
+  c.osm_style = style;
+  fv::desk::SetVectorMapConfig(c);
+  ASSERT_NO_FATAL_FAILURE(f.Load(file, "osm", ""));
+  BaseMapRenderer r;
+  r.SetCatalog(f.catalog);
+  const auto v = f.ViewAt(f.Middle(), 25000);
+  auto draw = [&]() {
+    fv::CpuCanvas canvas(v.PixelWidth(), v.PixelHeight());
+    const fv::Status s = r.Render(v, f.product, canvas);
+    EXPECT_TRUE(s.ok()) << s.message;
+    return Corner(canvas);
+  };
+  EXPECT_EQ(draw().r, 255);
+
+  // Rewritten, and the renderer reset as any map option change does: still red.
+  WriteBackgroundStyle(style, "#0000ff");
+  r.SetCatalog(f.catalog);
+  fv::FvColor px = draw();
+  EXPECT_EQ(px.r, 255);
+  EXPECT_EQ(px.b, 0);
+
+  ASSERT_TRUE(fv::desk::ReloadOsmStyle().ok());
+  r.SetCatalog(f.catalog);
+  px = draw();
+  EXPECT_EQ(px.r, 0);
+  EXPECT_EQ(px.b, 255);
+
+  // Broken: Reload refuses, and a reset at a newer generation still draws blue.
+  std::ofstream(style) << "{\"version\":8,\"layers\":[";
+  const fv::Status broken = fv::desk::ReloadOsmStyle();
+  EXPECT_FALSE(broken.ok());
+  EXPECT_NE(broken.message.find(style), std::string::npos) << broken.message;
+  VectorMapConfig raced = fv::desk::CurrentVectorMapConfig();
+  ++raced.osm_style_generation;
+  fv::desk::SetVectorMapConfig(raced);
+  r.SetCatalog(f.catalog);
+  px = draw();
+  EXPECT_EQ(px.r, 0);
+  EXPECT_EQ(px.b, 255);
+}
+
+// A pbf whose tiles are not built has a catalog row but nothing to open; once
+// derived tiles with provenance sit beside it, the same series draws them.
+TEST(VectorBaseMap, AnOsmRowWithMissingTilesIsNotDrawn) {
+  const std::string pbf = TestData("OSM/kiawah.osm.pbf");
+  const std::string tiles = TestData("OSM/kiawah.mbtiles");
+  if (pbf.empty() || tiles.empty()) GTEST_SKIP() << "no testdata/OSM/kiawah.{osm.pbf,mbtiles}";
+  ConfigGuard guard;
+  VectorMapConfig c;
+  c.osm_style = FV_OSM_STYLE_JSON;
+  fv::desk::SetVectorMapConfig(c);
+  VectorFixture f;
+  const std::string dir = f.scratch.Path("osm");
+  std::filesystem::create_directories(dir);
+  const std::string local_pbf = dir + "/kiawah.osm.pbf";
+  std::filesystem::copy_file(pbf, local_pbf);
+
+  ASSERT_NO_FATAL_FAILURE(f.Load(dir, "osm", "kiawah"));
+  std::shared_ptr<fv::IVectorSource> source;
+  EXPECT_EQ(fv::desk::OpenVectorProductSource(*f.catalog, f.product, "", &source).code, fv::kNotFound);
+  BaseMapRenderer r;
+  r.SetCatalog(f.catalog);
+  const auto v = f.ViewAt(f.Middle(), 25000);
+  fv::CpuCanvas blank(v.PixelWidth(), v.PixelHeight());
+  EXPECT_FALSE(r.Render(v, f.product, blank).ok());
+
+  const std::string local_tiles = dir + "/kiawah.mbtiles";
+  std::filesystem::copy_file(tiles, local_tiles);
+  fv::TileProvenance prov;
+  ASSERT_TRUE(fv::MakeTileProvenance(local_pbf, "process-peregrine.lua", "", &prov).ok());
+  ASSERT_TRUE(fv::WriteTileProvenance(local_tiles, prov).ok());
+  ASSERT_NO_FATAL_FAILURE(f.Load(dir, "osm", "kiawah"));
+  ASSERT_TRUE(fv::desk::OpenVectorProductSource(*f.catalog, f.product, "", &source).ok());
+  BaseMapRenderer drawn;
+  drawn.SetCatalog(f.catalog);
+  fv::CpuCanvas canvas(v.PixelWidth(), v.PixelHeight());
+  const fv::Status s = drawn.Render(v, f.product, canvas);
+  ASSERT_TRUE(s.ok()) << s.message;
+  EXPECT_GT(Inked(canvas), 0);
+}
+
 }  // namespace
+
+TEST(TileZoomText, ShowsTheTileLevelOnlyWhenOverzoomed) {
+  EXPECT_EQ(fv::desk::FormatTileZoom({13.6, 14}), "z13.6");
+  EXPECT_EQ(fv::desk::FormatTileZoom({16.24, 14}), "z16.2 (tiles z14)");
+}
+
+TEST(VectorBaseMap, AnOsmRenderReportsItsTileZoom) {
+  const std::string file = TestData("OSM/kiawah.mbtiles");
+  if (file.empty()) GTEST_SKIP() << "no testdata/OSM/kiawah.mbtiles";
+  ConfigGuard guard;
+  VectorMapConfig c;
+  c.osm_style = FV_OSM_STYLE_JSON;
+  fv::desk::SetVectorMapConfig(c);
+  VectorFixture f;
+  ASSERT_NO_FATAL_FAILURE(f.Load(file, "osm", ""));
+  BaseMapRenderer r;
+  r.SetCatalog(f.catalog);
+  EXPECT_FALSE(r.LastTileZoom().has_value());
+  const auto coarse = f.ViewAt(f.Middle(), 50000);
+  fv::CpuCanvas a(coarse.PixelWidth(), coarse.PixelHeight());
+  ASSERT_TRUE(r.Render(coarse, f.product, a).ok());
+  ASSERT_TRUE(r.LastTileZoom().has_value());
+  const fv::desk::TileZoom z1 = *r.LastTileZoom();
+  // Far past the pyramid's maxzoom the style keeps zooming and the tiles stop.
+  const auto fine = f.ViewAt(f.Middle(), 500);
+  fv::CpuCanvas b(fine.PixelWidth(), fine.PixelHeight());
+  ASSERT_TRUE(r.Render(fine, f.product, b).ok());
+  const fv::desk::TileZoom z2 = *r.LastTileZoom();
+  EXPECT_GT(z2.style, z1.style + 5);
+  EXPECT_LE(z2.tiles, 14);
+  EXPECT_GT(z2.style, z2.tiles + 1);
+}

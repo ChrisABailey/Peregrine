@@ -82,10 +82,11 @@ std::vector<MenuSpec> DefaultMenuLayout() {
         S::Sub("Recent Overlay", {S::Expand("file.recent.")}), S::Sep(),
         S::Cmd("file.save"), S::Cmd("file.save_as"), S::Cmd("file.close"), S::Sep(),
         S::Cmd("file.open_workspace"), S::Cmd("file.save_workspace"), S::Sep(),
+        S::Cmd("file.open_pack"), S::Cmd("file.close_pack"), S::Sep(),
         S::Cmd("file.export_image"), S::Sep(), S::Cmd("app.quit")}},
       {"edit", "Edit", {S::Cmd("edit.undo"), S::Cmd("edit.redo")}},
       {"view", "View",
-       {S::Cmd("view.ownship"), S::Sep(), S::Cmd("view.symbols_larger"),
+       {S::Cmd("view.ownship"), S::Cmd("route.key"), S::Sep(), S::Cmd("view.symbols_larger"),
         S::Cmd("view.symbols_smaller"), S::Cmd("view.symbols_actual")}},
       {"map", "Map",
        {S::Expand("map.group."), S::Sep(), S::Sub("Projection", {S::Expand("map.projection.")}),
@@ -98,13 +99,15 @@ std::vector<MenuSpec> DefaultMenuLayout() {
        {S::Expand("overlay.toggle."), S::Sep(), S::Sub("Edit", {S::Expand("editor.mode.")}), S::Sep(),
         S::Expand("overlay.instance."), S::Sep(),
         S::Cmd("overlay.add_web_layer"), S::Sep(), S::Cmd("overlay.layers"), S::Cmd("overlay.options")}},
-      {"tools", "Tools", {S::Cmd("tools.overlay_manager"), S::Sep(), S::Expand("tools.run.")}},
+      {"tools", "Tools",
+       {S::Cmd("tools.overlay_manager"), S::Cmd("tools.pack_builder"), S::Cmd("map.magnifier"), S::Sep(),
+        S::Expand("tools.run.")}},
   };
 }
 
 std::vector<MenuSlot> DefaultToolbarLayout() {
   using S = MenuSlot;
-  return {S::Cmd("overlay.layers_panel"), S::Sep(), S::Expand("editor.mode."), S::Sep(),
+  return {S::Cmd("overlay.layers_panel"), S::Cmd("map.magnifier"), S::Sep(), S::Expand("editor.mode."), S::Sep(),
           S::Expand("editor.tool.")};
 }
 

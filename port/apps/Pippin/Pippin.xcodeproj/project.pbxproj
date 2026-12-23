@@ -51,6 +51,17 @@
 		AA01000100000000000000F4 /* PPChartStore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA02000100000000000000F5 /* PPChartStore.cpp */; };
 		AA01000100000000000000F5 /* PPChartImport.mm in Sources */ = {isa = PBXBuildFile; fileRef = AA02000100000000000000F7 /* PPChartImport.mm */; };
 		AA01000100000000000000F6 /* PPChartImport.h in Headers */ = {isa = PBXBuildFile; fileRef = AA02000100000000000000F6 /* PPChartImport.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		AC0A00010000000000000001 /* PPPackStore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000001 /* PPPackStore.cpp */; };
+		AC0A000100000000000000C1 /* PPPackLayers.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AC0B000100000000000000C1 /* PPPackLayers.cpp */; };
+		AC0A00010000000000000002 /* PPPacks.mm in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000002 /* PPPacks.mm */; };
+		AC0A00010000000000000003 /* PPPacks.h in Headers */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000003 /* PPPacks.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		AC0A00010000000000000004 /* ActivePack.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000004 /* ActivePack.swift */; };
+		AC0A00010000000000000005 /* ActivePack.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000004 /* ActivePack.swift */; };
+		AC0A00010000000000000006 /* MapPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000005 /* MapPacks.swift */; };
+		AC0A000100000000000000C2 /* MapLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B000100000000000000C2 /* MapLayers.swift */; };
+		AC0A00010000000000000007 /* MapPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000005 /* MapPacks.swift */; };
+		AC0A000100000000000000C3 /* MapLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B000100000000000000C2 /* MapLayers.swift */; };
+		AC0A00010000000000000010 /* MacWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0B00010000000000000010 /* MacWindow.swift */; };
 		AA0100010000000000000025 /* PointSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000002D /* PointSheet.swift */; };
 		AA0100010000000000000026 /* Sharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000002E /* Sharing.swift */; };
 		AA0100010000000000000027 /* PlaceLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000002F /* PlaceLink.swift */; };
@@ -61,9 +72,14 @@
 		AA0100010000000000000052 /* EnergyRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000052 /* EnergyRecorder.swift */; };
 		AA0100010000000000000053 /* FramePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000053 /* FramePolicy.swift */; };
 		AA0100010000000000000054 /* Momentum.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000054 /* Momentum.swift */; };
-		AA010001000000000000002A /* PippinShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AA030001000000000000000C /* PippinShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA010001000000000000002A /* PippinShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AA030001000000000000000C /* PippinShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA010001000000000000002B /* RenderGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000032 /* RenderGate.swift */; };
 		AA01000100000000000000F1 /* ScenePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA02000100000000000000F1 /* ScenePolicy.swift */; };
+		AA010001000000000000E000 /* RouteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E000 /* RouteSession.swift */; };
+		AA010001000000000000E001 /* RouteStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E001 /* RouteStart.swift */; };
+		AA010001000000000000E002 /* TopSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E002 /* TopSlot.swift */; };
+		AA010001000000000000E003 /* StartRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E003 /* StartRing.swift */; };
+		AA010001000000000000E004 /* Arrival.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E004 /* Arrival.swift */; };
 		AA0100010000000000000F12 /* RecordingMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F12 /* RecordingMarker.swift */; };
 		AA0100010000000000000F13 /* GuidanceNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F13 /* GuidanceNotice.swift */; };
 		AA0100010000000000000F14 /* TurnNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F14 /* TurnNotifications.swift */; };
@@ -96,7 +112,7 @@
 		AA0100010000000000000F30 /* RideActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F24 /* RideActivityWidget.swift */; };
 		AA0100010000000000000F31 /* RideActivityContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F20 /* RideActivityContent.swift */; };
 		AA0100010000000000000F32 /* RideActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F22 /* RideActivityAttributes.swift */; };
-		AA0100010000000000000F33 /* PippinActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AA030001000000000000000D /* PippinActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA0100010000000000000F33 /* PippinActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AA030001000000000000000D /* PippinActivity.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA0100010000000000000F40 /* AppFlavor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F40 /* AppFlavor.swift */; };
 		AA0100010000000000000F50 /* AisFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F50 /* AisFeed.swift */; };
 		AA0100010000000000000F60 /* AisReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F60 /* AisReceiver.swift */; };
@@ -140,6 +156,11 @@
 		AB0100010000000000000027 /* PlaceLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000002F /* PlaceLink.swift */; };
 		AB010001000000000000002B /* RenderGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000032 /* RenderGate.swift */; };
 		AB01000100000000000000F1 /* ScenePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA02000100000000000000F1 /* ScenePolicy.swift */; };
+		AB010001000000000000E000 /* RouteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E000 /* RouteSession.swift */; };
+		AB010001000000000000E001 /* RouteStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E001 /* RouteStart.swift */; };
+		AB010001000000000000E002 /* TopSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E002 /* TopSlot.swift */; };
+		AB010001000000000000E003 /* StartRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E003 /* StartRing.swift */; };
+		AB010001000000000000E004 /* Arrival.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA020001000000000000E004 /* Arrival.swift */; };
 		AB0100010000000000000F12 /* RecordingMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F12 /* RecordingMarker.swift */; };
 		AB0100010000000000000F13 /* GuidanceNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F13 /* GuidanceNotice.swift */; };
 		AB0100010000000000000F14 /* TurnNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200010000000000000F14 /* TurnNotifications.swift */; };
@@ -305,6 +326,14 @@
 		AA02000100000000000000F5 /* PPChartStore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = PPChartStore.cpp; sourceTree = "<group>"; };
 		AA02000100000000000000F6 /* PPChartImport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPChartImport.h; sourceTree = "<group>"; };
 		AA02000100000000000000F7 /* PPChartImport.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = PPChartImport.mm; sourceTree = "<group>"; };
+		AC0B00010000000000000001 /* PPPackStore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = PPPackStore.cpp; sourceTree = "<group>"; };
+		AC0B000100000000000000C1 /* PPPackLayers.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = PPPackLayers.cpp; sourceTree = "<group>"; };
+		AC0B00010000000000000002 /* PPPacks.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = PPPacks.mm; sourceTree = "<group>"; };
+		AC0B00010000000000000003 /* PPPacks.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPPacks.h; sourceTree = "<group>"; };
+		AC0B00010000000000000004 /* ActivePack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivePack.swift; sourceTree = "<group>"; };
+		AC0B00010000000000000005 /* MapPacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapPacks.swift; sourceTree = "<group>"; };
+		AC0B000100000000000000C2 /* MapLayers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapLayers.swift; sourceTree = "<group>"; };
+		AC0B00010000000000000010 /* MacWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWindow.swift; sourceTree = "<group>"; };
 		AA020001000000000000002D /* PointSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointSheet.swift; sourceTree = "<group>"; };
 		AA020001000000000000002E /* Sharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sharing.swift; sourceTree = "<group>"; };
 		AA020001000000000000002F /* PlaceLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceLink.swift; sourceTree = "<group>"; };
@@ -313,6 +342,11 @@
 		AA0200010000000000000031 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AA0200010000000000000032 /* RenderGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderGate.swift; sourceTree = "<group>"; };
 		AA02000100000000000000F1 /* ScenePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScenePolicy.swift; sourceTree = "<group>"; };
+		AA020001000000000000E000 /* RouteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteSession.swift; sourceTree = "<group>"; };
+		AA020001000000000000E001 /* RouteStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStart.swift; sourceTree = "<group>"; };
+		AA020001000000000000E002 /* TopSlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopSlot.swift; sourceTree = "<group>"; };
+		AA020001000000000000E003 /* StartRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartRing.swift; sourceTree = "<group>"; };
+		AA020001000000000000E004 /* Arrival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Arrival.swift; sourceTree = "<group>"; };
 		AA0200010000000000000F12 /* RecordingMarker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingMarker.swift; sourceTree = "<group>"; };
 		AA0200010000000000000F13 /* GuidanceNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidanceNotice.swift; sourceTree = "<group>"; };
 		AA0200010000000000000F14 /* TurnNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnNotifications.swift; sourceTree = "<group>"; };
@@ -464,6 +498,10 @@
 				AA02000100000000000000F5 /* PPChartStore.cpp */,
 				AA02000100000000000000F6 /* PPChartImport.h */,
 				AA02000100000000000000F7 /* PPChartImport.mm */,
+				AC0B00010000000000000001 /* PPPackStore.cpp */,
+				AC0B000100000000000000C1 /* PPPackLayers.cpp */,
+				AC0B00010000000000000003 /* PPPacks.h */,
+				AC0B00010000000000000002 /* PPPacks.mm */,
 				AA0200010000000000000018 /* PPLocationSource.mm */,
 				AA0200010000000000000010 /* PPPixelBridge.h */,
 				AA0200010000000000000002 /* PPPixelBridge.mm */,
@@ -511,6 +549,11 @@
 				AA020001000000000000002F /* PlaceLink.swift */,
 				AA0200010000000000000032 /* RenderGate.swift */,
 				AA02000100000000000000F1 /* ScenePolicy.swift */,
+				AA020001000000000000E000 /* RouteSession.swift */,
+				AA020001000000000000E001 /* RouteStart.swift */,
+				AA020001000000000000E002 /* TopSlot.swift */,
+				AA020001000000000000E003 /* StartRing.swift */,
+				AA020001000000000000E004 /* Arrival.swift */,
 				AA0200010000000000000F12 /* RecordingMarker.swift */,
 				AA0200010000000000000F13 /* GuidanceNotice.swift */,
 				AA0200010000000000000F14 /* TurnNotifications.swift */,
@@ -527,6 +570,10 @@
 				AA0200010000000000000033 /* LocationPolicy.swift */,
 				AA020001000000000000000A /* PixelProbeScreen.swift */,
 				AA0200010000000000000016 /* ViewportProbe.swift */,
+				AC0B00010000000000000004 /* ActivePack.swift */,
+				AC0B00010000000000000005 /* MapPacks.swift */,
+				AC0B000100000000000000C2 /* MapLayers.swift */,
+				AC0B00010000000000000010 /* MacWindow.swift */,
 				AA0200010000000000000027 /* Assets.xcassets */,
 			);
 			path = Pippin;
@@ -599,6 +646,7 @@
 				AA010001000000000000002D /* PPSearch.h in Headers */,
 				AA0100010000000000000035 /* PPGuidance.h in Headers */,
 				AA01000100000000000000F6 /* PPChartImport.h in Headers */,
+				AC0A00010000000000000003 /* PPPacks.h in Headers */,
 				AA010001000000000000001F /* PPTrip.h in Headers */,
 				AA0100010000000000000060 /* PPTide.h in Headers */,
 				AA0100010000000000000070 /* PPWind.h in Headers */,
@@ -794,7 +842,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# The core is built by CMake, not by Xcode: the port is one CMake\n# build for every platform and a second build system that also knows\n# how to compile it is a second thing to keep true. This phase only\n# checks that the archive is there, and says exactly what makes it.\nset -e\ncase \"$PLATFORM_NAME\" in\n  iphonesimulator) PRESET=ios-sim; DIR=build-ios-sim ;;\n  iphoneos)        PRESET=ios;     DIR=build-ios ;;\n  *) echo \"error: Pippin builds for iOS only (got $PLATFORM_NAME)\"; exit 1 ;;\nesac\nROOT=\"$PROJECT_DIR/../../..\"\nif [ ! -f \"$ROOT/$DIR/port/apps/Pippin/libpippin_core.a\" ]; then\n  echo \"error: $DIR/port/apps/Pippin/libpippin_core.a is missing.\"\n  echo \"note: cmake --preset $PRESET && cmake --build $DIR -j\"\n  exit 1\nfi\n# And that it is not stale: a stale archive links cleanly and ships old C++\n# behind new Swift. Ninja answers from the core's own dependency graph, so\n# Mac-only modules and tests do not trip it. Without ninja, any source under\n# port/ newer than the archive counts, except port/apps (Xcode compiles\n# PippinKit) and test directories (never linked).\nCORE=\"$ROOT/$DIR/port/apps/Pippin/libpippin_core.a\"\nNINJA=$(PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" command -v ninja || true)\nif [ -n \"$NINJA\" ] && [ -f \"$ROOT/$DIR/build.ninja\" ]; then\n  if ! \"$NINJA\" -C \"$ROOT/$DIR\" -n pippin_core 2>&1 | grep -q 'no work to do'; then\n    echo \"error: $DIR/port/apps/Pippin/libpippin_core.a is older than the core it is built from.\"\n    echo \"note: cmake --build $DIR -j\"\n    exit 1\n  fi\nelse\n  STALE=$(find \"$ROOT/port\" \\( -path \"$ROOT/port/apps\" -o -name test \\) -prune -o \\( -name '*.cpp' -o -name '*.h' \\) -newer \"$CORE\" -print 2>/dev/null | head -1)\n  if [ -n \"$STALE\" ]; then\n    echo \"error: $DIR/port/apps/Pippin/libpippin_core.a is older than the core it is built from.\"\n    echo \"note: $STALE is newer. Run: cmake --build $DIR -j\"\n    exit 1\n  fi\nfi\n";
+			shellScript = "# The core is built by CMake, not by Xcode: the port is one CMake\n# build for every platform and a second build system that also knows\n# how to compile it is a second thing to keep true. This phase only\n# checks that the archive is there, and says exactly what makes it.\nset -e\ncase \"$PLATFORM_NAME\" in\n  iphonesimulator) PRESET=ios-sim; DIR=build-ios-sim ;;\n  iphoneos)        PRESET=ios;     DIR=build-ios ;;\n  macosx)          PRESET=catalyst; DIR=build-catalyst ;;\n  *) echo \"error: Pippin builds for iOS and Mac Catalyst only (got $PLATFORM_NAME)\"; exit 1 ;;\nesac\nROOT=\"$PROJECT_DIR/../../..\"\nif [ ! -f \"$ROOT/$DIR/port/apps/Pippin/libpippin_core.a\" ]; then\n  echo \"error: $DIR/port/apps/Pippin/libpippin_core.a is missing.\"\n  echo \"note: cmake --preset $PRESET && cmake --build $DIR -j\"\n  exit 1\nfi\n# And that it is not stale: a stale archive links cleanly and ships old C++\n# behind new Swift. Ninja answers from the core's own dependency graph, so\n# Mac-only modules and tests do not trip it. Without ninja, any source under\n# port/ newer than the archive counts, except port/apps (Xcode compiles\n# PippinKit) and test directories (never linked).\nCORE=\"$ROOT/$DIR/port/apps/Pippin/libpippin_core.a\"\nNINJA=$(PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" command -v ninja || true)\nif [ -n \"$NINJA\" ] && [ -f \"$ROOT/$DIR/build.ninja\" ]; then\n  if ! \"$NINJA\" -C \"$ROOT/$DIR\" -n pippin_core 2>&1 | grep -q 'no work to do'; then\n    echo \"error: $DIR/port/apps/Pippin/libpippin_core.a is older than the core it is built from.\"\n    echo \"note: cmake --build $DIR -j\"\n    exit 1\n  fi\nelse\n  STALE=$(find \"$ROOT/port\" \\( -path \"$ROOT/port/apps\" -o -name test \\) -prune -o \\( -name '*.cpp' -o -name '*.h' \\) -newer \"$CORE\" -print 2>/dev/null | head -1)\n  if [ -n \"$STALE\" ]; then\n    echo \"error: $DIR/port/apps/Pippin/libpippin_core.a is older than the core it is built from.\"\n    echo \"note: $STALE is newer. Run: cmake --build $DIR -j\"\n    exit 1\n  fi\nfi\n";
 		};
 		AA0B00010000000000000002 /* Check the data pack */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -850,6 +898,9 @@
 				AA01000100000000000000F2 /* PPEncChart.cpp in Sources */,
 				AA01000100000000000000F4 /* PPChartStore.cpp in Sources */,
 				AA01000100000000000000F5 /* PPChartImport.mm in Sources */,
+				AC0A00010000000000000001 /* PPPackStore.cpp in Sources */,
+				AC0A000100000000000000C1 /* PPPackLayers.cpp in Sources */,
+				AC0A00010000000000000002 /* PPPacks.mm in Sources */,
 				AA0100010000000000000002 /* PPPixelBridge.mm in Sources */,
 				AA0100010000000000000003 /* PPPixelProbe.mm in Sources */,
 			);
@@ -892,6 +943,11 @@
 				AA0100010000000000000027 /* PlaceLink.swift in Sources */,
 				AA010001000000000000002B /* RenderGate.swift in Sources */,
 				AA01000100000000000000F1 /* ScenePolicy.swift in Sources */,
+				AA010001000000000000E000 /* RouteSession.swift in Sources */,
+				AA010001000000000000E001 /* RouteStart.swift in Sources */,
+				AA010001000000000000E002 /* TopSlot.swift in Sources */,
+				AA010001000000000000E003 /* StartRing.swift in Sources */,
+				AA010001000000000000E004 /* Arrival.swift in Sources */,
 				AA0100010000000000000F12 /* RecordingMarker.swift in Sources */,
 				AA0100010000000000000F13 /* GuidanceNotice.swift in Sources */,
 				AA0100010000000000000F14 /* TurnNotifications.swift in Sources */,
@@ -907,6 +963,10 @@
 				AA010001000000000000002C /* LocationPolicy.swift in Sources */,
 				AA010001000000000000000A /* PixelProbeScreen.swift in Sources */,
 				AA0100010000000000000016 /* ViewportProbe.swift in Sources */,
+				AC0A00010000000000000004 /* ActivePack.swift in Sources */,
+				AC0A00010000000000000006 /* MapPacks.swift in Sources */,
+				AC0A000100000000000000C2 /* MapLayers.swift in Sources */,
+				AC0A00010000000000000010 /* MacWindow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -969,6 +1029,11 @@
 				AB0100010000000000000027 /* PlaceLink.swift in Sources */,
 				AB010001000000000000002B /* RenderGate.swift in Sources */,
 				AB01000100000000000000F1 /* ScenePolicy.swift in Sources */,
+				AB010001000000000000E000 /* RouteSession.swift in Sources */,
+				AB010001000000000000E001 /* RouteStart.swift in Sources */,
+				AB010001000000000000E002 /* TopSlot.swift in Sources */,
+				AB010001000000000000E003 /* StartRing.swift in Sources */,
+				AB010001000000000000E004 /* Arrival.swift in Sources */,
 				AB0100010000000000000F12 /* RecordingMarker.swift in Sources */,
 				AB0100010000000000000F13 /* GuidanceNotice.swift in Sources */,
 				AB0100010000000000000F14 /* TurnNotifications.swift in Sources */,
@@ -984,6 +1049,9 @@
 				AB010001000000000000002C /* LocationPolicy.swift in Sources */,
 				AB010001000000000000000A /* PixelProbeScreen.swift in Sources */,
 				AB0100010000000000000016 /* ViewportProbe.swift in Sources */,
+				AC0A00010000000000000005 /* ActivePack.swift in Sources */,
+				AC0A00010000000000000007 /* MapPacks.swift in Sources */,
+				AC0A000100000000000000C3 /* MapLayers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -997,11 +1065,13 @@
 		};
 		AA0D00010000000000000002 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = AA0700010000000000000003 /* PippinShare */;
 			targetProxy = AA0F00010000000000000002 /* PBXContainerItemProxy */;
 		};
 		AA0D00010000000000000003 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = AA0700010000000000000004 /* PippinActivity */;
 			targetProxy = AA0F00010000000000000003 /* PBXContainerItemProxy */;
 		};
@@ -1069,6 +1139,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
@@ -1082,6 +1153,7 @@
 					"$(PROJECT_DIR)/../../include",
 					"$(PROJECT_DIR)/../../Enc",
 					"$(PROJECT_DIR)/../../Osm",
+					"$(PROJECT_DIR)/../../PackBuilder",
 					"$(PROJECT_DIR)/../../RouteKit",
 					"$(PROJECT_DIR)/../../Routing",
 				);
@@ -1094,7 +1166,8 @@
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/../../../build-ios/port/apps/Pippin";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/../../../build-ios-sim/port/apps/Pippin";
-				MARKETING_VERSION = 1.4.0;
+				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(PROJECT_DIR)/../../../build-catalyst/port/apps/Pippin";
+				MARKETING_VERSION = 1.4.108;
 				OTHER_LDFLAGS = (
 					"-lpippin_core",
 					"-lsqlite3",
@@ -1111,6 +1184,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.peregrine.PippinKit;
 				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
 				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1120,6 +1194,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
@@ -1133,6 +1208,7 @@
 					"$(PROJECT_DIR)/../../include",
 					"$(PROJECT_DIR)/../../Enc",
 					"$(PROJECT_DIR)/../../Osm",
+					"$(PROJECT_DIR)/../../PackBuilder",
 					"$(PROJECT_DIR)/../../RouteKit",
 					"$(PROJECT_DIR)/../../Routing",
 				);
@@ -1145,7 +1221,8 @@
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/../../../build-ios/port/apps/Pippin";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/../../../build-ios-sim/port/apps/Pippin";
-				MARKETING_VERSION = 1.4.0;
+				"LIBRARY_SEARCH_PATHS[sdk=macosx*]" = "$(PROJECT_DIR)/../../../build-catalyst/port/apps/Pippin";
+				MARKETING_VERSION = 1.4.108;
 				OTHER_LDFLAGS = (
 					"-lpippin_core",
 					"-lsqlite3",
@@ -1162,6 +1239,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.peregrine.PippinKit;
 				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
 				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1172,12 +1250,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "$(PP_APP_ICON)";
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "$(PP_DEVELOPMENT_TEAM)";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				CODE_SIGN_ENTITLEMENTS = Pippin/Pippin.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Pippin/PippinMac.entitlements;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				INFOPLIST_FILE = Pippin/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "$(PP_DISPLAY_NAME)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
@@ -1194,11 +1275,14 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.4.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PP_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "2,6";
 			};
 			name = Debug;
 		};
@@ -1207,12 +1291,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "$(PP_APP_ICON)";
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "$(PP_DEVELOPMENT_TEAM)";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				CODE_SIGN_ENTITLEMENTS = Pippin/Pippin.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Pippin/PippinMac.entitlements;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				INFOPLIST_FILE = Pippin/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "$(PP_DISPLAY_NAME)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
@@ -1229,11 +1316,14 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.4.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PP_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = "2,6";
 			};
 			name = Release;
 		};
@@ -1252,7 +1342,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.4.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PP_BUNDLE_ID).Share";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1276,7 +1366,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.4.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PP_BUNDLE_ID).Share";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1300,7 +1390,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.4.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PP_BUNDLE_ID).Activity";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1324,7 +1414,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.4.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PP_BUNDLE_ID).Activity";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1359,7 +1449,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(OSPREY_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -1393,7 +1483,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.108;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(OSPREY_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

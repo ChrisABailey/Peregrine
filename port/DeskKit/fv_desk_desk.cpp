@@ -20,12 +20,15 @@
 
 #include "fv_desk_base_map.h"
 #include "fv_desk_enc_import.h"
+#include "fv_desk_pack_builder.h"
 #include "fv_desk_map_options.h"
 #include "fv_desk_overlay_manifest.h"
 #include "fv_desk_feature_editor.h"
 #include "fv_desk_moving_map_editor.h"
 #include "fv_desk_point_editor.h"
 #include "fv_desk_user_settings.h"
+#include "fv_osm_format.h"
+#include "fv_route_edit.h"
 #include "fv_route_editor.h"
 #include "fv_route_overlay.h"
 #include "fv_road_network.h"
@@ -61,6 +64,8 @@ constexpr double kSymbolScaleStep = 1.25;
 constexpr double kMinSymbolScale = 0.2, kMaxSymbolScale = 8.0;
 constexpr char kSymbolScaleKey[] = "view.symbol_scale";
 constexpr char kPlaybackRateKey[] = "ownship.playback_rate";
+constexpr char kOsmTileProfileKey[] = "osm_tiles.profile";
+constexpr char kOsmTileConfigKey[] = "osm_tiles.config";
 
 constexpr char kWorkspaceConfig[] = "workspace";
 constexpr char kWorkspacePrefix[] = "session.workspace.";
@@ -219,6 +224,12 @@ class Desk::OverlayHostImpl : public app::OverlayHost {
       if (r.format == format) out.push_back(std::move(r));
     return out;
   }
+  std::vector<SeriesRow> Series() override {
+    std::vector<SeriesRow> out;
+    if (desk_.catalog_ && !desk_.catalog_->Series(&out).ok()) out.clear();
+    return out;
+  }
+  void SublayersChanged() override { ++desk_.layers_generation_; }
   bool OwnshipFix(PositionFix* out) override {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!ownship_.has_position) return false;
@@ -315,6 +326,15 @@ Desk::Desk(DeskShell& shell, Settings& settings, MapGroups groups)
   // In the desktop a moving map is a document per feed, not fvkit's static toggle.
   if (s.ok()) s = types_.Replace(MovingMapFileType());
   if (s.ok()) s = RegisterMovingMapEditor(types_, *this);
+  if (s.ok()) {
+    app::OverlayTypeDesc aoi;
+    aoi.id = kPackAoiTypeId;  // no display name: never listed or toggled by the user
+    aoi.default_display_order = 1000;
+    aoi.user_controllable = false;
+    aoi.factory = [this] { return std::make_shared<AoiOverlay>(*PackBuilder(), overlays_); };
+    aoi.editor_factory = [] { return std::make_unique<AoiEditor>(); };
+    s = types_.Register(std::move(aoi));
+  }
   if (!s.ok()) Warn("built-in overlay types: " + s.message);
   s = RegisterPointEditor(types_, *editors_, [this] {
     const Status st = EditSelectedFeature();
@@ -354,13 +374,25 @@ Desk::Desk(DeskShell& shell, Settings& settings, MapGroups groups)
     shell_.RequestInvalidate();
   });
   s = RegisterRouteOverlayType(types_);
-  if (s.ok()) s = RegisterRouteEditor(types_, *editors_, [this] { OpenRouteProfile(); });
+  if (s.ok()) {
+    s = RegisterRouteEditor(types_, *editors_, [this] { OpenRouteProfile(); },
+                            RouteKeyToggle{[this] { ToggleRouteKey(); },
+                                           [this] { return route_key_shown_; }});
+  }
   if (!s.ok()) Warn("route overlay type: " + s.message);
   ResolveRoutePlanner();
 
   view_ = std::make_unique<view::MapView>(view::Viewport::Make(GeoPoint{0, 0}, 1.0e7),
                                           view::LadderKind::kUniform, nullptr);
-  map_options_ = BuiltinMapOptions();
+  map_options_ = BuiltinMapOptions([this] {
+    ++map_style_gen_;
+    shell_.RequestInvalidate();
+  });
+  // Before Data, which stays the last page.
+  map_options_.insert(map_options_.end() - 1, MagnifierOptions([this](int chart, int zoom) {
+    lens_.SetChart(chart == 1 ? view::LensChart::kSame : view::LensChart::kFiner);
+    lens_.SetMagnification(zoom <= 0 ? 2.0 : (zoom == 1 ? 4.0 : 8.0));
+  }));
   overlay_options_ = {RoutingOptions([this] { ResolveRoutePlanner(); }),
                       MovingMapOptions([this] { MovingMapOptionsChanged(); })};
   menus_.SetOnChange([this] { shell_.MenusChanged(); });
@@ -368,11 +400,34 @@ Desk::Desk(DeskShell& shell, Settings& settings, MapGroups groups)
   Refresh();
 }
 
+/// What a pack session replaced, so `ClosePack` can put it back.
+struct Desk::PackSession {
+  PackContents pack;
+  std::string scratch;  ///< holds the session catalog and an extracted .pippinpack
+  std::shared_ptr<Catalog> catalog;
+  std::weak_ptr<Overlay> points;
+  std::vector<std::weak_ptr<Overlay>> layers;  ///< the pack's feature layers, opened read-only
+  std::vector<std::shared_ptr<Overlay>> saved_overlays;  ///< the stack before the session
+  std::weak_ptr<Overlay> saved_current;
+  std::shared_ptr<Catalog> saved_catalog;
+  std::string saved_catalog_path;
+  std::string saved_group;
+  std::vector<std::pair<std::string, std::optional<std::string>>> saved_settings;
+  view::Viewport saved_view;
+};
+
 Desk::~Desk() {
+  if (pack_session_) {
+    std::error_code ec;
+    std::filesystem::remove_all(pack_session_->scratch, ec);
+  }
   moving_maps_.clear();
-  // An overlay a script still holds must not keep a pointer to this Desk.
-  for (const std::shared_ptr<Overlay>& o : overlays_.Overlays())
+  // An overlay a script still holds must not keep a pointer to this Desk or
+  // its planner. Detaching a route waits for a drag's leg query on the planner.
+  for (const std::shared_ptr<Overlay>& o : overlays_.Overlays()) {
     if (app::HostAware* h = o->AsHostAware()) h->SetHost(nullptr);
+    if (auto* r = dynamic_cast<RouteOverlay*>(o.get())) r->SetPlanner(nullptr);
+  }
   overlays_.RemoveObserver(stack_hook_.get());
   menus_.SetOnChange(nullptr);
 }
@@ -526,6 +581,15 @@ void Desk::RegisterStaticCommands() {
   });
   add("tools.overlay_manager", "Overlay Manager…", "", [this] { shell_.ShowOverlayManager(); },
       [this] { return shell_.ProvidesOverlayManager(); });
+  add("tools.pack_builder", "Build Pippin Pack…", "", [this] {
+    RefreshPackOffers();
+    shell_.ShowPackBuilder(PackBuilder());
+  },
+      [this] { return shell_.ProvidesPackBuilder(); });
+  add("file.open_pack", "Open Pippin Pack…", "", [this] { shell_.ChoosePackToOpen(); },
+      [this] { return shell_.ProvidesPackSession(); });
+  add("file.close_pack", "Close Pippin Pack", "", [this] { ClosePack(); },
+      [this] { return pack_session_ != nullptr; });
   add("file.save_workspace", "Save Workspace…", "", [this] {
     const auto spec = shell_.ChooseSaveSpec(WorkspaceFileType(),
                                             std::string("Untitled.") + kWorkspaceExtension);
@@ -574,6 +638,8 @@ void Desk::RegisterStaticCommands() {
   add("map.goto", "Go To / Find…", "Primary+F", [this] { shell_.ShowFind(); });
   add("map.recenter", "Recenter on Data", "", [this] { Recenter(); },
       [this] { return CurrentGroup() != nullptr; }, nullptr, "recenter");
+  add("map.magnifier", "Magnifier", "Primary+Alt+M", [this] { lens_.SetVisible(!lens_.Visible()); },
+      nullptr, [this] { return lens_.Visible(); }, "magnifier");
   add("map.pan.north", "North", "Up", [this] { PanScreens(0, -0.5); });
   add("map.pan.south", "South", "Down", [this] { PanScreens(0, 0.5); });
   add("map.pan.east", "East", "Right", [this] { PanScreens(0.5, 0); });
@@ -617,6 +683,8 @@ void Desk::RegisterStaticCommands() {
   add("overlay.layers_panel", "Layers", "",
       [this] { layers_shown_ ? shell_.HideLayers() : shell_.ShowLayers(); }, nullptr,
       [this] { return layers_shown_; }, "layers");
+  add("route.key", "Route Key", "", [this] { ToggleRouteKey(); }, nullptr,
+      [this] { return route_key_shown_; }, "route_key");
   add("overlay.attribute_table", "Attribute Table…", "", [this] {
     const Status st = OpenAttributeTable();
     if (!st.ok()) Report(st);
@@ -656,7 +724,7 @@ void Desk::RegisterStaticCommands() {
     if (!st.ok()) Report(st);
   }, [this] {
     const auto* f = dynamic_cast<const FeatureOverlay*>(overlays_.current());
-    return f != nullptr && f->layer() != nullptr;
+    return f != nullptr && f->layer() != nullptr && !f->read_only();
   });
   add("overlay.style_feature", "Style This Feature…", "", [this] {
     const Status st = StyleSelectedFeature();
@@ -1205,6 +1273,9 @@ void Desk::StoreRecent() {
 
 void Desk::SetUserSettings(UserSettings* user) {
   user_settings_ = user;
+  if (pack_builder_) pack_builder_->SetUserSettings(user);
+  route_key_.SetStore(user);
+  if (planner_) planner_->SetAdjustments(route_key_.adjustments());
   if (user == nullptr) return;
   const std::string scale = user->Get(kSymbolScaleKey);
   if (!scale.empty()) {
@@ -1323,6 +1394,21 @@ Overlay* Desk::FileTarget() const {
 
 // MARK: Catalog and group
 
+namespace {
+
+/// Points OSM tile builds and scans at `osm-tiles/` beside the user's catalog.
+void UseOsmTileCacheBeside(const std::string& catalog_path) {
+  if (catalog_path == ":memory:") {
+    SetOsmTileCacheDir(std::string());
+    return;
+  }
+  std::error_code ec;
+  const std::filesystem::path abs = std::filesystem::absolute(catalog_path, ec);
+  SetOsmTileCacheDir(ec ? std::string() : (abs.parent_path() / "osm-tiles").string());
+}
+
+}  // namespace
+
 Status Desk::OpenCatalog(const std::string& path) {
   std::error_code ec;
   // Catalog::Open creates a database that does not exist; a named catalog
@@ -1332,6 +1418,7 @@ Status Desk::OpenCatalog(const std::string& path) {
   auto c = std::make_shared<Catalog>();
   const Status s = c->Open(path);
   if (!s.ok()) return s;
+  UseOsmTileCacheBeside(path);
   SetCatalog(std::move(c), path);
   return Status::Ok();
 }
@@ -1341,6 +1428,7 @@ Status Desk::UseCatalogFile(const std::string& path, bool create) {
   auto c = std::make_shared<Catalog>();
   const Status s = c->Open(path);
   if (!s.ok()) return s;
+  UseOsmTileCacheBeside(path);
   SetCatalog(std::move(c), path);
   return Status::Ok();
 }
@@ -1437,11 +1525,111 @@ Status Desk::GenerateCoverage() {
 void Desk::CancelCatalogBuild() {
   if (build_) build_->Cancel();
   if (enc_import_) enc_import_->Cancel();
+  if (osm_tiles_) osm_tiles_->Cancel();
 }
 
 bool Desk::JobFinished() const {
   if (enc_import_) return enc_import_->Progress().finished;
+  if (osm_tiles_) return osm_tiles_->Progress().finished;
   return build_ && build_->Progress().finished;
+}
+
+Status Desk::BuildOsmTiles() {
+  if (Building()) return Status::Error(kUnsupported, "a catalog build is already running");
+  // A pack session's catalog is scratch; tiles belong to the user's.
+  const std::shared_ptr<Catalog>& catalog = pack_session_ ? pack_session_->saved_catalog : catalog_;
+  const std::string& path = pack_session_ ? pack_session_->saved_catalog_path : catalog_path_;
+  if (!catalog || !IsCatalogFile(path))
+    return Status::Error(kInvalidArg, "open or create a catalog file first");
+  std::vector<OsmTileTask> tasks;
+  const Status s = OsmTileTasks(*catalog, &tasks);
+  if (!s.ok()) return s;
+  StartOsmTiles(std::move(tasks));
+  return Status::Ok();
+}
+
+void Desk::StartOsmTiles(std::vector<OsmTileTask> tasks) {
+  if (tasks.empty()) return;
+  const PackBuilderModel& m = *PackBuilder();
+  osm_tiles_landed_ = 0;
+  osm_tiles_ = std::make_unique<OsmTileBuild>(
+      pack_session_ ? pack_session_->saved_catalog_path : catalog_path_, std::move(tasks),
+      OsmTileBuildRun(m.tilemaker(), m.tilemaker_dir(), OsmTileProfile(), OsmTileConfig(),
+                      pack_defaults_),
+      OsmTileCacheDir());
+}
+
+std::string Desk::OsmTileProfile() const { return settings_.GetString(kOsmTileProfileKey, ""); }
+
+std::string Desk::OsmTileConfig() const { return settings_.GetString(kOsmTileConfigKey, ""); }
+
+void Desk::SyncOsmTileProfileNames() {
+  const pack::TilemakerRun run =
+      OsmTileBuildRun(std::string(), std::string(), OsmTileProfile(), OsmTileConfig(), pack_defaults_);
+  auto name = [](const std::string& path) {
+    return path.empty() ? std::string() : std::filesystem::path(path).filename().string();
+  };
+  SetOsmTileProfileNames(
+      OsmTileProfileNames{name(run.process), name(run.config), name(pack_defaults_.tilemaker_config)});
+}
+
+void Desk::SetOsmTileFiles(const std::string& profile, const std::string& config) {
+  if (profile == OsmTileProfile() && config == OsmTileConfig()) return;
+  for (const auto& kv : {std::make_pair(kOsmTileProfileKey, profile),
+                         std::make_pair(kOsmTileConfigKey, config)}) {
+    settings_.Set(kv.first, kv.second);
+    if (user_settings_ == nullptr) continue;
+    if (kv.second.empty()) user_settings_->Erase(kv.first);
+    else user_settings_->Set(kv.first, kv.second);
+  }
+  SyncOsmTileProfileNames();
+  osm_tile_files_changed_ = true;
+}
+
+bool Desk::TakeOsmTileFilesChange() {
+  const bool changed = osm_tile_files_changed_;
+  osm_tile_files_changed_ = false;
+  return changed;
+}
+
+Status Desk::RegenerateOsmTiles() {
+  if (build_ || enc_import_)
+    return Status::Error(kUnsupported, "a catalog job is running; regenerate when it has finished");
+  // A pack session's catalog is a scratch one; the user's tile sets are not in it.
+  if (pack_session_) return Status::Error(kUnsupported, "close the Pippin pack first");
+  if (!catalog_ || !IsCatalogFile(catalog_path_))
+    return Status::Error(kInvalidArg, "open or create a catalog file first");
+  if (osm_tiles_) {
+    // A build already under way uses the old files; it is replaced, not finished.
+    osm_tiles_->Cancel();
+    osm_tiles_->Wait();
+    PollOsmTileSets();
+    osm_tiles_.reset();
+    osm_tiles_landed_ = 0;
+  }
+  SyncOsmTileProfileNames();
+  std::vector<DataSourceRow> sources;
+  Status s = catalog_->DataSources(&sources);
+  for (const DataSourceRow& ds : sources) {
+    if (!s.ok()) break;
+    if (ds.format != "osm") continue;
+    int frames = 0;
+    s = catalog_->Scan(ds.id, &frames);
+  }
+  CatalogChanged();
+  shell_.RequestInvalidate();
+  if (!s.ok()) return s;
+  return BuildOsmTiles();
+}
+
+bool Desk::PollOsmTileSets() {
+  if (!osm_tiles_) return false;
+  const int landed = osm_tiles_->Progress().landed;
+  if (landed == osm_tiles_landed_) return false;
+  osm_tiles_landed_ = landed;
+  CatalogChanged();
+  shell_.RequestInvalidate();
+  return true;
 }
 
 std::string Desk::EncChartsDir() const {
@@ -1449,6 +1637,209 @@ std::string Desk::EncChartsDir() const {
   if (!dir.empty()) return AbsolutePath(dir);
   const std::string def = DefaultChartsDir();
   return def.empty() ? def : AbsolutePath(def);
+}
+
+void Desk::SetPackDefaults(pack::PackDefaults defaults) {
+  pack_defaults_ = std::move(defaults);
+  SyncOsmTileProfileNames();
+}
+
+std::shared_ptr<PackBuilderModel> Desk::PackBuilder() {
+  if (!pack_builder_) {
+    // The builder reads the user's catalog, not a pack session's scratch one (PB-D21).
+    auto user_catalog = [this]() -> const std::shared_ptr<Catalog>& {
+      return pack_session_ ? pack_session_->saved_catalog : catalog_;
+    };
+    pack_builder_ = std::make_shared<PackBuilderModel>(
+        pack_defaults_, [user_catalog](const pack::PackBounds& b) {
+          const std::shared_ptr<Catalog>& c = user_catalog();
+          return c ? CatalogElevationCover(*c, b) : PackElevationCover{};
+        });
+    pack_builder_->SetExtractFinder([user_catalog] {
+      std::vector<pack::OsmExtract> out;
+      const std::shared_ptr<Catalog>& c = user_catalog();
+      if (c && !pack::CatalogOsmExtracts(*c, &out).ok()) out.clear();
+      return out;
+    });
+    // NOAA tide tables are cached in `tides/` beside `osm-tiles/`, by the user's catalog.
+    pack_builder_->SetTideCacheFinder([] {
+      const std::string osm = OsmTileCacheDir();
+      return osm.empty() ? std::string() : (std::filesystem::path(osm).parent_path() / "tides").string();
+    });
+    pack_builder_->NewJob(pack::SourcesMode::kCatalog);
+    pack_builder_->SetUserSettings(user_settings_);
+    pack_builder_->SetOverlays(&overlays_);
+    // The area overlay draws from the model; any change to it is a redraw.
+    pack_builder_->AddListener([this] {
+      if (overlays_.FirstOfType(kPackAoiTypeId)) shell_.RequestInvalidate();
+    });
+  }
+  return pack_builder_;
+}
+
+void Desk::RefreshPackOffers() {
+  PackBuilder()->RefreshOverlayOffers();
+}
+
+bool Desk::EditingPackArea() const { return editors_->CurrentMode() == kPackAoiTypeId; }
+
+Status Desk::EditPackArea(bool on) {
+  if (on) {
+    if (EditingPackArea()) return Status::Ok();
+    if (editors_->SetMode(kPackAoiTypeId) != app::FlowResult::kDone)
+      return Status::Error(kUnsupported, "cannot edit the pack area: " + editors_->last_error().message);
+    shell_.RequestInvalidate();
+    return Status::Ok();
+  }
+  if (EditingPackArea()) editors_->SetMode(app::TypeId());
+  for (const std::shared_ptr<Overlay>& o : overlays_.OfType(kPackAoiTypeId)) overlays_.Remove(o);
+  shell_.RequestInvalidate();
+  return Status::Ok();
+}
+
+// MARK: Pack session
+
+namespace {
+/// The settings a pack session overrides.
+const char* const kPackSessionKeys[] = {"osm.style", "routing.graph", "routing.rules"};
+}  // namespace
+
+const PackContents* Desk::open_pack() const { return pack_session_ ? &pack_session_->pack : nullptr; }
+
+Status Desk::OpenPack(const std::string& path) {
+  const std::string scratch = MakePackScratchDir();
+  if (scratch.empty()) return Status::Error(kInvalidArg, "no temporary directory for the pack session");
+  auto discard = [&scratch](Status st) {
+    std::error_code ec;
+    std::filesystem::remove_all(scratch, ec);
+    return st;
+  };
+  auto next = std::make_unique<PackSession>();
+  Status st = ReadPack(path, scratch, &next->pack);
+  if (!st.ok()) return discard(st);
+  next->scratch = scratch;
+
+  // The render worker opens the catalog by path, so the session's is a file.
+  const std::string catalog_path = (std::filesystem::path(scratch) / "pack.catalog").string();
+  next->catalog = std::make_shared<Catalog>();
+  st = next->catalog->Open(catalog_path);
+  int64_t source = 0;
+  int frames = 0;
+  if (st.ok()) st = next->catalog->AddDataSource(next->pack.dir, "osm", 0, &source);
+  if (st.ok()) st = next->catalog->Scan(source, &frames);
+  if (st.ok() && frames == 0) st = Status::Error(kInvalidArg, path + " has no tiles Peregrine can draw");
+  if (!st.ok()) return discard(st);
+
+  if (pack_session_) ClosePack();
+  next->saved_catalog = catalog_;
+  next->saved_catalog_path = catalog_path_;
+  next->saved_group = group_id_;
+  next->saved_view = view_->View();
+  next->saved_overlays = overlays_.Overlays();
+  for (const std::shared_ptr<Overlay>& o : next->saved_overlays)
+    if (o.get() == overlays_.current()) next->saved_current = o;
+  for (const char* key : kPackSessionKeys)
+    next->saved_settings.emplace_back(
+        key, settings_.Has(key) ? std::optional<std::string>(settings_.GetString(key)) : std::nullopt);
+  pack_session_ = std::move(next);
+  PackSession& s = *pack_session_;
+
+  if (!s.pack.graph.empty()) settings_.Set("routing.graph", s.pack.graph);
+  else settings_.Erase("routing.graph");
+  if (!s.pack.rules.empty()) settings_.Set("routing.rules", s.pack.rules);
+  else settings_.Erase("routing.rules");
+  group_id_ = "osm";
+  SetCatalog(s.catalog, catalog_path);
+  ApplyPackStyle();
+  OpenPackLayers();
+  if (!s.pack.points.empty() &&
+      session_->OpenFile(app::TypeId(), s.pack.points) == app::FlowResult::kDone)
+    for (const std::shared_ptr<Overlay>& o : overlays_.Overlays())
+      if (o.get() == overlays_.current()) s.points = o;
+  ZoomTo(s.pack.home.ToGeoRect());
+  RebuildMenus();
+  return Status::Ok();
+}
+
+void Desk::ClosePack() {
+  if (!pack_session_) return;
+  std::unique_ptr<PackSession> s = std::move(pack_session_);
+  if (std::shared_ptr<Overlay> points = s->points.lock()) {
+    const auto& stack = overlays_.Overlays();
+    if (std::find(stack.begin(), stack.end(), points) != stack.end()) session_->Close(*points);
+  }
+  for (const std::weak_ptr<Overlay>& weak : s->layers) {
+    const std::shared_ptr<Overlay> layer = weak.lock();
+    if (!layer) continue;
+    const auto& stack = overlays_.Overlays();
+    if (std::find(stack.begin(), stack.end(), layer) == stack.end()) continue;
+    // The pack's own file is never written: a style change made during the session is dropped.
+    if (app::Persistence* p = layer->AsPersistence()) p->set_dirty(false);
+    session_->Close(*layer);
+  }
+  if (const std::shared_ptr<Overlay> current = s->saved_current.lock()) {
+    const auto& stack = overlays_.Overlays();
+    if (std::find(stack.begin(), stack.end(), current) != stack.end()) overlays_.MakeCurrent(current);
+  }
+  for (const auto& [key, value] : s->saved_settings) {
+    if (value) settings_.Set(key, *value);
+    else settings_.Erase(key);
+  }
+  group_id_ = s->saved_group;
+  SetCatalog(s->saved_catalog, s->saved_catalog_path);
+  SettingsLoaded();
+  const view::Viewport& v = s->saved_view;
+  if (v.ScaleDenom() > 0) {
+    view_->SetViewport(view_->View().WithCamera(v.Center(), v.ScaleDenom(), v.Rotation()));
+    ApplyGroupToView();
+  }
+  s->catalog.reset();
+  std::error_code ec;
+  std::filesystem::remove_all(s->scratch, ec);
+  RebuildMenus();
+}
+
+void Desk::OpenPackLayers() {
+  PackSession& s = *pack_session_;
+  for (const std::string& p : s.pack.problems) Warn("pack session: " + p);
+  for (const PackLayer& l : s.pack.layers) {
+    const std::vector<std::shared_ptr<Overlay>> before = overlays_.Overlays();
+    std::shared_ptr<Overlay> opened;
+    if (session_->OpenFile(FeatureOverlay::kTypeId, l.path) == app::FlowResult::kDone) {
+      for (const std::shared_ptr<Overlay>& o : overlays_.Overlays())
+        if (std::find(before.begin(), before.end(), o) == before.end()) opened = o;
+    }
+    auto* feature = dynamic_cast<FeatureOverlay*>(opened.get());
+    if (feature == nullptr) {
+      const std::string why = session_->last_error().message;
+      s.pack.problems.push_back("Layer " + l.path + " not opened" + (why.empty() ? "" : ": " + why));
+      Warn("pack session: " + s.pack.problems.back());
+      if (opened) session_->Close(*opened);
+      continue;
+    }
+    feature->SetReadOnly(true);
+    feature->SetVisible(l.visible);
+    s.layers.push_back(opened);
+  }
+}
+
+const std::vector<std::string>& Desk::pack_problems() const {
+  static const std::vector<std::string> none;
+  return pack_session_ ? pack_session_->pack.problems : none;
+}
+
+void Desk::SetDarkAppearance(bool dark) {
+  if (dark == dark_appearance_) return;
+  dark_appearance_ = dark;
+  if (pack_session_) ApplyPackStyle();
+}
+
+void Desk::ApplyPackStyle() {
+  const PackContents& p = pack_session_->pack;
+  const std::string& style = dark_appearance_ && !p.style_dark.empty() ? p.style_dark : p.style;
+  if (!style.empty()) settings_.Set("osm.style", style);
+  else settings_.Erase("osm.style");
+  SettingsLoaded();
 }
 
 Status Desk::ImportEncCharts(const std::vector<std::string>& sources) {
@@ -1503,7 +1894,19 @@ bool Desk::PollCatalogBuild() {
     build_ = std::make_unique<CatalogBuild>(catalog_path_, std::move(steps), false);
     return true;
   }
+  if (osm_tiles_) {
+    if (!osm_tiles_->Progress().finished) return false;
+    PollOsmTileSets();
+    const std::string summary = osm_tiles_->Summary();
+    for (const std::string& e : osm_tiles_->Errors()) warnings_.push_back("osm tiles: " + e);
+    osm_tiles_.reset();
+    osm_tiles_landed_ = 0;
+    FV_LOG_INFO(summary);
+    shell_.ShowNotice(summary);
+    return true;
+  }
   if (!build_ || !build_->Progress().finished) return false;
+  const bool cancelled = build_->Progress().cancelled;
   std::string summary = build_->Summary();
   if (!import_summary_.empty()) {
     summary = import_summary_ + "\n" + summary;
@@ -1516,11 +1919,20 @@ bool Desk::PollCatalogBuild() {
   if (!build_had_data_ && CurrentGroup() != nullptr) Recenter();
   FV_LOG_INFO(summary);
   shell_.ShowNotice(summary);
+  if (!cancelled && catalog_ && IsCatalogFile(catalog_path_)) {
+    std::vector<OsmTileTask> tasks;
+    if (OsmTileTasks(*catalog_, &tasks).ok()) StartOsmTiles(std::move(tasks));
+  }
   return true;
 }
 
 void Desk::WaitForCatalogBuild() {
   if (build_) build_->Wait();
+  PollCatalogBuild();
+}
+
+void Desk::WaitForOsmTiles() {
+  if (osm_tiles_) osm_tiles_->Wait();
   PollCatalogBuild();
 }
 
@@ -1532,6 +1944,7 @@ void Desk::SetCatalog(std::shared_ptr<Catalog> catalog, const std::string& path)
 
 void Desk::CatalogChanged() {
   ResolveElevation();
+  if (pack_builder_) pack_builder_->RefreshSources();
   available_.clear();
   if (catalog_) available_ = groups_.WithData(CatalogFormats(*catalog_));
   if (CurrentGroup() == nullptr)
@@ -1710,13 +2123,17 @@ Status Desk::EditFeature(const Overlay* overlay, int64_t id) {
   Status s = layer->Get(id, &f);
   if (!s.ok()) return s;
   const bool point_set = dynamic_cast<const PointOverlay*>(o.get()) != nullptr;
+  const auto* feature_overlay = dynamic_cast<const FeatureOverlay*>(o.get());
+  // A read-only layer (a pack's feature layer, a web layer) shows its attributes without editing.
+  const bool view_only = feature_overlay != nullptr && feature_overlay->read_only();
   std::string title;
-  if (const auto* fo = dynamic_cast<const FeatureOverlay*>(o.get())) title = fo->FeatureTitle(f);
+  if (feature_overlay != nullptr) title = feature_overlay->FeatureTitle(f);
   else if (const auto* name = std::get_if<std::string>(&f.values[PointsFeatureLayer::kName])) title = *name;
-  title = (point_set ? "Edit Point" : "Edit Feature") + (title.empty() ? "" : " — " + title);
+  title = (point_set ? "Edit Point" : view_only ? "Feature" : "Edit Feature") + (title.empty() ? "" : " — " + title);
   std::shared_ptr<FeatureFormModel> form;
   s = FeatureFormModel::Open(std::move(layer), id, std::move(title), o.get(), &form);
   if (!s.ok()) return s;
+  form->SetViewOnly(view_only);
   form_ = std::move(form);
   ++feature_views_gen_;
   shell_.ShowFeatureForm();
@@ -2138,7 +2555,8 @@ Status Desk::EditTableRow(size_t row) {
 
 void Desk::ResolveRoutePlanner() {
   const std::string graph = settings_.GetString("routing.graph", "");
-  const std::string rules = settings_.GetString("routing.rules", "");
+  std::string rules = settings_.GetString("routing.rules", "");
+  if (rules.empty()) rules = DefaultRouteRules();
   const std::string paths = graph + '\n' + rules;
   const double penalty =
       settings_.GetDouble("routing.avoid_hills_penalty", kDefaultAvoidHillsPenalty);
@@ -2149,6 +2567,7 @@ void Desk::ResolveRoutePlanner() {
   // The planner loads its graph lazily, on the first Follow Roads.
   std::unique_ptr<RoutePlanner> next;
   if (!graph.empty()) next = std::make_unique<RoutePlanner>(graph, rules);
+  if (next) next->SetAdjustments(route_key_.adjustments());
   for (const std::shared_ptr<Overlay>& o : overlays_.Overlays())
     if (auto* r = dynamic_cast<RouteOverlay*>(o.get())) r->SetPlanner(next.get());
   planner_ = std::move(next);
@@ -2203,6 +2622,107 @@ app::EditTarget* Desk::EditedHistory() const {
 void Desk::PanScreens(double fx, double fy) {
   const view::Viewport& v = view_->View();
   view_->SetViewport(v.Panned(-fx * v.WidthPt(), -fy * v.HeightPt()));
+}
+
+// MARK: Route key
+
+RouteOverlay* Desk::KeyRoute() const {
+  Overlay* edited = editors_->edited();
+  if (auto* r = dynamic_cast<RouteOverlay*>(edited)) return r;
+  return dynamic_cast<RouteOverlay*>(overlays_.current_ptr().get());
+}
+
+bool Desk::UpdateRouteKey() {
+  RouteKeyInputs in;
+  const RouteOverlay* route = KeyRoute();
+  if (route != nullptr) {
+    in.has_route = true;
+    in.rules = planner_ ? planner_->rules() : routing::RouteRules::Builtin();
+    // The profile the shown plan was priced with, so the key adjusts what is on screen.
+    if (route->has_plan() && !route->plan().profile.empty()) in.profile = route->plan().profile;
+    else if (!route->profile().empty()) in.profile = route->profile();
+    else if (in.rules) in.profile = in.rules->default_profile_name();
+    in.coloring = route->coloring();
+    if (!route->MayHaveElevation())
+      in.slope_reason = planner_ ? "The road graph has no heights." : "No road graph is set.";
+
+    std::string path = settings_.GetString("osm.style", "");
+    if (path.empty()) path = DefaultOsmStyle();
+    const uint64_t gen = CurrentVectorMapConfig().osm_style_generation;
+    if (path != key_style_path_ || gen != key_style_gen_) {
+      key_style_path_ = path;
+      key_style_gen_ = gen;
+      key_style_.reset();
+      if (!path.empty()) {
+        auto style = std::make_shared<MapLibreStyleEngine>();
+        std::string error;
+        if (style->LoadFile(path, &error).ok()) key_style_ = std::move(style);
+        else Warn("route key: osm.style " + path + ": " + error);
+      }
+    }
+    in.style = key_style_;
+  }
+  return route_key_.Update(in);
+}
+
+void Desk::ToggleRouteKey() {
+  if (route_key_shown_) shell_.HideRouteKey();
+  else shell_.ShowRouteKey();
+}
+
+bool Desk::RouteDragPending() const {
+  const auto* route = dynamic_cast<const RouteOverlay*>(editors_->edited());
+  return route != nullptr && route->edit().dragging() && route->edit().drag_replan_pending();
+}
+
+bool Desk::PollRouteDrag() {
+  auto* route = dynamic_cast<RouteOverlay*>(editors_->edited());
+  if (route == nullptr || !route->edit().dragging() || !route->edit().PollDrag()) return false;
+  shell_.RequestInvalidate();
+  return true;
+}
+
+void Desk::RouteAdjustmentsChanged(const std::string& profile) {
+  if (planner_) planner_->SetAdjustments(route_key_.adjustments());
+  for (const std::shared_ptr<Overlay>& o : overlays_.Overlays()) {
+    auto* r = dynamic_cast<RouteOverlay*>(o.get());
+    // A route of straight legs has no plan and keeps its line.
+    if (r == nullptr || !r->has_plan() || r->plan().profile != profile) continue;
+    if (r->plan().is_bicycle) r->edit().FollowRoadsByBicycle();
+    else r->edit().FollowRoads();
+  }
+  UpdateRouteKey();
+  shell_.RequestInvalidate();
+}
+
+Status Desk::SetRouteKeyStop(size_t group, size_t row, int stop) {
+  UpdateRouteKey();
+  const Status s = route_key_.SetStop(group, row, stop);
+  if (s.ok()) RouteAdjustmentsChanged(route_key_.profile());
+  return s;
+}
+
+Status Desk::ResetRouteKey() {
+  UpdateRouteKey();
+  const std::string profile = route_key_.profile();
+  const bool had = route_key_.adjusted();
+  const Status s = route_key_.Reset();
+  if (s.ok() && had) RouteAdjustmentsChanged(profile);
+  return s;
+}
+
+Status Desk::SetRouteKeyColoring(RouteColoring coloring) {
+  UpdateRouteKey();
+  RouteOverlay* route = KeyRoute();
+  if (route == nullptr) return Status::Error(kNotFound, "There is no route to colour.");
+  if (coloring == RouteColoring::kSlope && !route_key_.slope_enabled())
+    return Status::Error(kUnsupported, route_key_.slope_reason());
+  const Status s = route->SetProperty(
+      "route_coloring", app::PropertyValue::Choice(static_cast<long long>(coloring)));
+  if (!s.ok()) return s;
+  UpdateRouteKey();
+  shell_.RequestInvalidate();
+  return Status::Ok();
 }
 
 // MARK: Route elevation profile
@@ -2459,7 +2979,21 @@ std::shared_ptr<OptionsModel> Desk::MapOptions() const {
 
 Status Desk::ApplyMapOptions(OptionsModel& model) {
   const bool changed = model.dirty();
+  const std::string profile = OsmTileProfile();
+  const std::string config = OsmTileConfig();
+  const std::string tilemaker = PackBuilder()->tilemaker();
+  const std::string tilemaker_dir = PackBuilder()->tilemaker_dir();
   const Status s = model.Apply(settings_, overlays_, user_settings_, &warnings_);
+  if (OsmTileProfile() != profile || OsmTileConfig() != config) {
+    SyncOsmTileProfileNames();
+    osm_tile_files_changed_ = true;
+  } else if ((PackBuilder()->tilemaker() != tilemaker ||
+              PackBuilder()->tilemaker_dir() != tilemaker_dir) &&
+             !Building()) {
+    // A newly found tilemaker builds the sets a scan left missing or stale.
+    const Status built = BuildOsmTiles();
+    if (!built.ok()) warnings_.push_back(built.message);
+  }
   if (changed) {
     ++map_style_gen_;
     shell_.RequestInvalidate();
@@ -2479,6 +3013,7 @@ void Desk::RegisterMapOptions(MapOptionsSource source) {
 
 void Desk::SettingsLoaded() {
   ResolveRoutePlanner();
+  SyncOsmTileProfileNames();
   for (const MapOptionsSource& m : map_options_) {
     if (!m.make || !m.apply) continue;
     std::unique_ptr<app::Properties> props = m.make();
@@ -2550,23 +3085,55 @@ void Desk::OverlayHover(double x_pt, double y_pt) {
   UpdateEditHint(e);
 }
 
+void AppendGetInfo(app::MenuNode* root, const std::vector<GetInfoSource>& sources) {
+  if (sources.empty()) return;
+  static const char kEllipsis[] = "\xE2\x80\xA6";
+  auto label = [&](const GetInfoSource& s) {
+    const size_t same = std::count_if(sources.begin(), sources.end(),
+                                      [&](const GetInfoSource& o) { return o.name == s.name; });
+    if (same > 1 && !s.layer.empty() && s.layer != s.name) return s.name + " \xE2\x80\x93 " + s.layer;
+    return s.name;
+  };
+  if (!root->children.empty()) root->children.push_back(app::MenuNode());
+  if (sources.size() == 1) {
+    app::MenuNode item;
+    item.label = label(sources.front()) + " Info" + kEllipsis;
+    item.action = sources.front().show;
+    root->children.push_back(std::move(item));
+    return;
+  }
+  app::MenuNode menu;
+  menu.label = "Get Info";
+  for (const GetInfoSource& s : sources) {
+    app::MenuNode item;
+    item.label = label(s) + kEllipsis;
+    item.action = s.show;
+    menu.children.push_back(std::move(item));
+  }
+  root->children.push_back(std::move(menu));
+}
+
 app::MenuNode Desk::MapContextMenu(double x_pt, double y_pt) {
+  std::vector<GetInfoSource> info;
+  app::MenuNode root = MapContextMenu(x_pt, y_pt, &info);
+  AppendGetInfo(&root, info);
+  return root;
+}
+
+app::MenuNode Desk::MapContextMenu(double x_pt, double y_pt, std::vector<GetInfoSource>* info) {
   const view::Viewport& v = view_->View();
   if (!v.HasSurface()) return app::MenuNode();
   const MouseEvent e = PixelEvent(v, x_pt, y_pt);
   const PixelPoint p{e.x, e.y};
   const MapProjection& proj = v.Projection();
-  static const char kGetInfo[] = "Get Info\xE2\x80\xA6";
-  std::vector<std::string> titles;
-  app::MenuNode root = pick_->BuildContextMenu(proj, p, [&](Overlay& o, app::MenuNode& section) {
-    app::ItemInfo* info = o.AsItemInfo();
-    if (info == nullptr) return;
-    std::optional<app::ItemInfoSheet> sheet = info->InfoAt(proj, p, pick_->tolerance_px);
+  return pick_->BuildContextMenu(proj, p, [&](Overlay& o, app::MenuNode& section) {
+    app::ItemInfo* item_info = o.AsItemInfo();
+    if (item_info == nullptr) return;
+    std::optional<app::ItemInfoSheet> sheet = item_info->InfoAt(proj, p, pick_->tolerance_px);
     if (!sheet) return;
     const std::weak_ptr<Overlay> weak = overlays_.FindShared(&o);
-    titles.push_back(sheet->title);
-    app::MenuNode edit;
     if (!sheet->edit_label.empty()) {
+      app::MenuNode edit;
       edit.label = sheet->edit_label;
       edit.action = [this, weak, select = sheet->select] {
         if (const auto sp = weak.lock()) {
@@ -2574,25 +3141,30 @@ app::MenuNode Desk::MapContextMenu(double x_pt, double y_pt) {
           if (!s.ok()) shell_.ReportError(s);
         }
       };
+      section.children.push_back(std::move(edit));
     }
-    app::MenuNode get;
-    get.label = kGetInfo;
-    get.action = [this, weak, sheet = std::move(*sheet)] {
+    if (info == nullptr) return;
+    // An overlay that names no source is listed under its own name.
+    if (sheet->source.empty()) sheet->source = o.Name();
+    if (sheet->source.empty()) {
+      const app::OverlayTypeDesc* d = types_.Find(o.type_id());
+      sheet->source = d != nullptr && !d->display_name.empty() ? d->display_name : sheet->title;
+    }
+    GetInfoSource src;
+    src.name = sheet->source;
+    src.layer = o.Name();
+    src.show = [this, weak, sheet = std::move(*sheet)] {
       if (weak.expired()) return;
       item_info_ = sheet;
       shell_.ShowItemInfo();
     };
-    section.children.push_back(std::move(get));
-    if (!edit.label.empty()) section.children.push_back(std::move(edit));
+    info->push_back(std::move(src));
   });
-  if (titles.size() > 1) {
-    size_t k = 0;
-    for (app::MenuNode& child : root.children) {
-      if (child.label == kGetInfo && k < titles.size())
-        child.label = "Get Info: " + titles[k++] + "\xE2\x80\xA6";
-    }
-  }
-  return root;
+}
+
+void Desk::ShowItemInfo(app::ItemInfoSheet sheet) {
+  item_info_ = std::move(sheet);
+  shell_.ShowItemInfo();
 }
 
 Status Desk::EditItem(const std::shared_ptr<Overlay>& overlay, const std::function<void()>& select) {
@@ -2957,6 +3529,7 @@ StatusBar Desk::CurrentStatus() const {
   bar.scale = FormatScale(view_->View().ScaleDenom());
   if (view_->HasProduct())
     bar.product = view_->Product().format + " " + view_->Product().series_key;
+  if (!bar.product.empty() && base_tile_zoom_) bar.product += " \u00b7 " + FormatTileZoom(*base_tile_zoom_);
   if (available_.empty()) {
     bar.message = "No map data in the catalog";
   } else if (view_->LastOutcome() == view::LadderOutcome::kEndOfLadder) {

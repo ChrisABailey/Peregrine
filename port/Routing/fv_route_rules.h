@@ -4,7 +4,7 @@
 // See COPYING.LESSER and NOTICE.md for the full licensing picture.
 
 // fv_route_rules.h — routing cost rules read from JSON, reloadable in place
-// (O5c). The shipped rule file is `port/Routing/rules/route-weights.json`, and
+// (O5c). The shipped rule file is `port/Routing/rules/bike-weights-beach.json`, and
 // its header comment is the schema documentation.
 //
 // WHY THIS EXISTS. Through O5b the three profiles were three branches in
@@ -20,7 +20,7 @@
 // embedded copy of the same rules and reproduces exactly what O5b hard-coded,
 // so a router with no rule file behaves as it always did and the file is a
 // tuning surface rather than a dependency. The shipped
-// `port/Routing/rules/route-weights.json` is that default written out where it
+// `port/Routing/rules/bike-weights-beach.json` is that default written out where it
 // can be edited — it is EXPECTED to diverge as it is tuned, so the tests check
 // that it parses and defines the three core profiles, and pin the O5b numbers
 // on Builtin() where they belong.
@@ -331,6 +331,20 @@ Status ApplyOverrides(const RouteProfile& base, const ProfileOverrides& override
 /// (kClassExcluded, or a non-positive penalty for "no preference"). False for
 /// an id ApplyOverrides would reject.
 bool ProfileSetting(const RouteProfile& profile, const std::string& id, double* value);
+
+/**
+ * Writes `rules_json` with `adjustments` (profile name → overrides) applied,
+ * as a rule file every profile of which parses to what ApplyOverrides gives:
+ * each adjusted setting is set in its profile's own object, and a profile
+ * that extends an adjusted one is pinned to its own values for those
+ * settings. The output is reformatted and loses comments. Empty
+ * `adjustments` copy the text unchanged. kNotFound for a profile the rules
+ * lack; ApplyOverrides' error for a rejected override; kInternal if the
+ * written file does not read back as expected. `out` is untouched on error.
+ */
+Status WriteAdjustedRules(const std::string& rules_json,
+                          const std::map<std::string, ProfileOverrides>& adjustments,
+                          std::string* out);
 
 }  // namespace routing
 }  // namespace fv

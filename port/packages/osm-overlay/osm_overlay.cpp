@@ -73,7 +73,7 @@ class OsmOverlay : public fv::Overlay, public fv::app::Properties, public fv::ap
 
     std::map<std::string, Layer> next;
     for (const fv::CoverageRow& r : rows) {
-      if (next.count(r.path)) continue;
+      if (r.tile_status == "missing" || next.count(r.path)) continue;
       auto old = layers_.find(r.path);
       if (old != layers_.end()) {
         next.emplace(r.path, std::move(old->second));

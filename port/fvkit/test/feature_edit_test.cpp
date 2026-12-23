@@ -140,6 +140,54 @@ TEST(PointsFeatureLayer, ReadsPointsInIdOrder) {
   EXPECT_FALSE(layer.Get(99, &all[0]).ok());
 }
 
+TEST(PointsFeatureLayer, ExtraFieldsFollowTheFixedOnes) {
+  auto points = TwoPoints();
+  points->SetFields({{"seats", "Seats", fv::PointFieldType::kNumber},
+                     {"name", "Clash", fv::PointFieldType::kText},
+                     {"booking", "Booking", fv::PointFieldType::kPhone}});
+  fv::MapPoint sumter = *points->Find(7);
+  sumter.extra = {{"seats", "40"}, {"booking", "843-555-0100"}};
+  ASSERT_TRUE(points->edit().Update(sumter));
+
+  PointsFeatureLayer layer(points);
+  const fv::FeatureSchema& schema = layer.Schema();
+  EXPECT_TRUE(schema.Validate().ok());
+  // A key that collides with a fixed field gets no form field.
+  ASSERT_EQ(schema.fields.size(), PointsFeatureLayer::kFixedFieldCount + 2u);
+  EXPECT_EQ(schema.fields[6].title, "Seats");
+  EXPECT_EQ(schema.fields[6].type, fv::FieldType::kReal);
+  EXPECT_EQ(schema.fields[7].role, fv::FieldRole::kPhone);
+
+  Feature f;
+  ASSERT_TRUE(layer.Get(7, &f).ok());
+  ASSERT_EQ(f.values.size(), 8u);
+  EXPECT_DOUBLE_EQ(std::get<double>(f.values[6]), 40);
+  EXPECT_EQ(std::get<std::string>(f.values[7]), "843-555-0100");
+
+  f.values[6] = 12.5;
+  f.values[7] = FieldValue{};
+  f.geometry = Geometry();
+  ASSERT_TRUE(layer.Update(f).ok());
+  EXPECT_EQ(points->Find(7)->extra.at("seats"), "12.5");
+  EXPECT_EQ(points->Find(7)->extra.count("booking"), 0u);
+
+  // A stored number that does not parse shows as null and survives a save.
+  sumter = *points->Find(7);
+  sumter.extra["seats"] = "about 40";
+  ASSERT_TRUE(points->edit().Update(sumter));
+  ASSERT_TRUE(layer.Get(7, &f).ok());
+  EXPECT_TRUE(fv::IsNull(f.values[6]));
+  f.geometry = Geometry();
+  ASSERT_TRUE(layer.Update(f).ok());
+  EXPECT_EQ(points->Find(7)->extra.at("seats"), "about 40");
+
+  Feature fresh;
+  fresh.geometry = Geometry::Point({32.70, -79.90});
+  fresh.values = {std::string("New"), FieldValue{}, FieldValue{}, FieldValue{}, FieldValue{}, FieldValue{}, 3.0};
+  ASSERT_TRUE(layer.Insert(&fresh).ok());
+  EXPECT_EQ(points->Find(fresh.id)->extra.at("seats"), "3");
+}
+
 TEST(PointsFeatureLayer, EditsGoThroughTheEditSession) {
   auto points = TwoPoints();
   PointsFeatureLayer layer(points);

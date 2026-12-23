@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 #include "fvkit/nav/road_snap.h"  // ProjectOntoSegment — the port's metre
 #include "fvkit/overlay/manager.h"
@@ -87,6 +88,62 @@ std::vector<std::string> Tokens(const std::string& folded) {
 bool StartsWith(const std::string& s, const std::string& prefix) {
   return s.size() >= prefix.size() &&
          s.compare(0, prefix.size(), prefix) == 0;
+}
+
+/// Drops one trailing period, so "dr." compares as "dr".
+std::string StripTrailingPeriod(const std::string& token) {
+  if (token.size() > 1 && token.back() == '.') {
+    return token.substr(0, token.size() - 1);
+  }
+  return token;
+}
+
+/// The spelled-out forms of a folded street abbreviation, or null when the
+/// token is not one. "st" has two: Street and Saint.
+const std::vector<std::string>* LongForms(const std::string& token) {
+  static const std::unordered_map<std::string, std::vector<std::string>>
+      table = {
+          {"st", {"street", "saint"}}, {"rd", {"road"}},
+          {"dr", {"drive"}},           {"ln", {"lane"}},
+          {"ct", {"court"}},           {"ave", {"avenue"}},
+          {"av", {"avenue"}},          {"blvd", {"boulevard"}},
+          {"pkwy", {"parkway"}},       {"hwy", {"highway"}},
+          {"pl", {"place"}},           {"cir", {"circle"}},
+          {"ter", {"terrace"}},        {"n", {"north"}},
+          {"s", {"south"}},            {"e", {"east"}},
+          {"w", {"west"}},             {"ne", {"northeast"}},
+          {"nw", {"northwest"}},       {"se", {"southeast"}},
+          {"sw", {"southwest"}},       {"1st", {"first"}},
+          {"2nd", {"second"}},         {"3rd", {"third"}},
+          {"4th", {"fourth"}},         {"5th", {"fifth"}},
+          {"6th", {"sixth"}},          {"7th", {"seventh"}},
+          {"8th", {"eighth"}},         {"9th", {"ninth"}},
+          {"10th", {"tenth"}},
+      };
+  // Every abbreviation is at most four bytes; longer tokens skip the hash.
+  if (token.empty() || token.size() > 4) return nullptr;
+  const auto it = table.find(token);
+  return it == table.end() ? nullptr : &it->second;
+}
+
+/// Whether query token `q` lands on candidate token `c`: a plain prefix, a
+/// prefix of an abbreviated candidate's long form ("dri" on "Dr"), or a query
+/// abbreviation whose long form is the whole candidate token ("dr" on "Drive").
+/// Both tokens are folded with any trailing period already stripped.
+bool TokenMatches(const std::string& q, const std::vector<std::string>* q_long,
+                  const std::string& c) {
+  if (StartsWith(c, q)) return true;
+  if (const std::vector<std::string>* c_long = LongForms(c)) {
+    for (const std::string& l : *c_long) {
+      if (StartsWith(l, q)) return true;
+    }
+  }
+  if (q_long != nullptr) {
+    for (const std::string& l : *q_long) {
+      if (l == c) return true;
+    }
+  }
+  return false;
 }
 
 // The centre of a box, antimeridian included — a crossing rect's centre is on
@@ -177,11 +234,14 @@ int TextMatchQuality(const std::string& query, const std::string& candidate) {
   if (c == q_trim) return 0;
   if (StartsWith(c, q_trim)) return 1;
 
-  const std::vector<std::string> ct = Tokens(c);
-  for (const std::string& t : qt) {
+  std::vector<std::string> ct = Tokens(c);
+  for (std::string& t : ct) t = StripTrailingPeriod(t);
+  for (const std::string& raw : qt) {
+    const std::string t = StripTrailingPeriod(raw);
+    const std::vector<std::string>* t_long = LongForms(t);
     bool found = false;
     for (const std::string& candidate_token : ct) {
-      if (StartsWith(candidate_token, t)) {
+      if (TokenMatches(t, t_long, candidate_token)) {
         found = true;
         break;
       }
@@ -193,6 +253,27 @@ int TextMatchQuality(const std::string& query, const std::string& candidate) {
     if (!found) return -1;
   }
   return 2;
+}
+
+bool SplitLeadingHouseNumber(const std::string& text, std::string* rest) {
+  size_t i = 0;
+  while (i < text.size() && IsSpace(text[i])) ++i;
+  const size_t start = i;
+  while (i < text.size() && text[i] >= '0' && text[i] <= '9') ++i;
+  if (i == start) return false;
+  // Optional letter suffix: "321B" or "321-B".
+  size_t j = i;
+  if (j < text.size() && text[j] == '-') ++j;
+  if (j < text.size() && ((text[j] >= 'a' && text[j] <= 'z') ||
+                          (text[j] >= 'A' && text[j] <= 'Z'))) {
+    i = j + 1;
+  }
+  if (i < text.size() && text[i] == ',') ++i;
+  if (i < text.size() && !IsSpace(text[i])) return false;
+  while (i < text.size() && IsSpace(text[i])) ++i;
+  if (i == text.size()) return false;
+  if (rest != nullptr) *rest = text.substr(i);
+  return true;
 }
 
 bool SearchTextAccepts(const SearchQuery& q, const std::string& label,
@@ -220,6 +301,21 @@ std::vector<SearchResult> SearchSession::Search(const SearchQuery& q) const {
 }
 
 std::vector<SearchResult> SearchSession::Search(
+    const SearchQuery& q, const std::atomic<bool>& cancel) const {
+  std::vector<SearchResult> found = SearchOnce(q, cancel);
+  std::string rest;
+  if (!found.empty() || !q.house_number_fallback || cancel.load() ||
+      !SplitLeadingHouseNumber(q.text, &rest)) {
+    return found;
+  }
+  SearchQuery again = q;
+  again.text = rest;
+  found = SearchOnce(again, cancel);
+  for (SearchResult& r : found) r.house_number_dropped = true;
+  return found;
+}
+
+std::vector<SearchResult> SearchSession::SearchOnce(
     const SearchQuery& q, const std::atomic<bool>& cancel) const {
   // What the providers are actually asked. The circle became a box here and
   // exactly once, so no provider ever implements one.

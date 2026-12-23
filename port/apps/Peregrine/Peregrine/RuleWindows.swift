@@ -322,9 +322,13 @@ final class RuleStyleWindowController: NSWindowController, NSWindowDelegate, NST
     private func propertyRow(_ k: Int32) -> NSView {
         let mode = NSPopUpButton(frame: .zero, pullsDown: false)
         let current = host.RuleStyleMode(k)
+        let key = String(host.RuleStylePropertyKey(k))
+        // An absent icon-image or text-field draws nothing, so its default reads as "None".
+        let drawsNothingByDefault = key == "icon-image" || key == "text-field"
         for i in 0..<host.RuleStyleModeCount(k) {
             let m = host.RuleStyleModeAt(k, i)
-            mode.addItem(withTitle: Self.modeTitles[Int(m)])
+            let title = m == Mode.standard.rawValue && drawsNothingByDefault ? "None" : Self.modeTitles[Int(m)]
+            mode.addItem(withTitle: title)
             mode.lastItem?.tag = Int(m)
             if m == current { mode.select(mode.lastItem) }
         }

@@ -34,8 +34,8 @@ target_compile_features(fv_routing PUBLIC cxx_std_17)
 # Where the shipped cost rules live. The file is read at RUN time and reread
 # when it changes — this only tells fvgraph and the test where to look for it,
 # it does not compile it in.
-set(FV_ROUTE_RULES_FILE "${CMAKE_CURRENT_SOURCE_DIR}/rules/route-weights.json")
-set(FV_CITY_ROUTE_RULES_FILE "${CMAKE_CURRENT_SOURCE_DIR}/rules/route-weights-city.json")
+set(FV_ROUTE_RULES_FILE "${CMAKE_CURRENT_SOURCE_DIR}/rules/bike-weights-beach.json")
+set(FV_CITY_ROUTE_RULES_FILE "${CMAKE_CURRENT_SOURCE_DIR}/rules/bike-weights-city.json")
 
 # fvgraph — offline graph builder + route query CLI, the fvpack pattern.
 # A host tool like fvrender and fvpack: it BUILDS the .fvroad a phone reads.
@@ -55,6 +55,7 @@ if(FVW_BUILD_TESTS)
     test/road_snap_test.cpp
     test/route_legend_test.cpp
     test/route_rules_test.cpp
+    test/route_rules_write_test.cpp
     test/router_elevation_test.cpp
     test/router_heading_test.cpp
     test/router_test.cpp
@@ -73,7 +74,7 @@ if(FVW_BUILD_TESTS)
     FV_ROUTE_RULES_FILE="${FV_ROUTE_RULES_FILE}"
     FV_CITY_ROUTE_RULES_FILE="${FV_CITY_ROUTE_RULES_FILE}"
     FV_ATLANTA_STYLE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../Osm/styles/atlanta-streets.json"
-    FV_KIAWAH_STYLE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../Osm/styles/kiawah-trails.json")
+    FV_KIAWAH_STYLE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../Osm/styles/osm-beach-style.json")
   gtest_discover_tests(fv_routing_test
     PROPERTIES ENVIRONMENT "FVW_TESTDATA_DIR=${CMAKE_SOURCE_DIR}/testdata")
 endif()

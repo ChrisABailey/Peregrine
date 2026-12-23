@@ -46,6 +46,8 @@ if(NOT FVW_IOS)
       test/enc_chart_test.cpp
       test/follow_cadence_test.cpp
       test/location_fix_test.cpp
+      test/pack_layers_test.cpp
+      test/pack_store_test.cpp
       test/perspective_test.cpp
       test/point_store_test.cpp
       test/route_store_test.cpp
@@ -53,22 +55,29 @@ if(NOT FVW_IOS)
       test/sprite_test.cpp
       PippinKit/PPChartStore.cpp
       PippinKit/PPEncChart.cpp
+      PippinKit/PPPackLayers.cpp
+      PippinKit/PPPackStore.cpp
       PippinKit/PPPointStore.cpp
       PippinKit/PPRouteStore.cpp)
     target_include_directories(fv_pippin_test PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/PippinKit
-      ${CMAKE_SOURCE_DIR}/port/Enc/test)
+      ${CMAKE_SOURCE_DIR}/port/Enc/test
+      ${CMAKE_SOURCE_DIR}/port/PackBuilder/test)
     # RouteKit is linked BESIDE fvkit for the invariant this directory's iOS
     # half already states: fvkit does not link port/Routing, and a route needs
     # both.
     # fv_fvkit comes PUBLIC through fv_enc; naming it again makes ld warn.
-    target_link_libraries(fv_pippin_test PRIVATE fv_enc fv_routekit
+    target_link_libraries(fv_pippin_test PRIVATE fv_enc fv_routekit fv_pack
       fv_zlib GTest::gtest_main)
     # The shipped cost rules, as a fixture — the same file the pack stages, kept
     # where its own module keeps it rather than copied here.
     target_compile_definitions(fv_pippin_test PRIVATE
-      FV_ROUTE_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/route-weights.json"
-      FV_ROUTE_CITY_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/route-weights-city.json"
+      FV_ROUTE_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-beach.json"
+      FV_ROUTE_CITY_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-city.json"
+      # What the layer tests build their packs with, as fv_pack_test does.
+      FV_PIPPIN_INI_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/pippin.ini"
+      FV_PACK_FONT="${CMAKE_CURRENT_SOURCE_DIR}/fonts/DejaVuSans.ttf"
+      FV_PACK_FONT_LICENCE="${CMAKE_CURRENT_SOURCE_DIR}/fonts/LICENSE_DEJAVU"
       # The staged pack, so the test reads every `.fvpoints` stage_data.py
       # WROTE rather than one it built itself. That is the only check anywhere
       # that the Python schema in the staging script and the C++ reader still
@@ -117,6 +126,21 @@ if(NOT FVW_IOS)
                   ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
         add_test(NAME pippin_replan_notice
           COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_replan_notice_test.sh
+                  ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME pippin_route_session
+          COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_route_session_test.sh
+                  ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME pippin_route_start
+          COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_route_start_test.sh
+                  ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME pippin_top_slot
+          COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_top_slot_test.sh
+                  ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME pippin_start_ring
+          COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_start_ring_test.sh
+                  ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME pippin_arrival
+          COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_arrival_test.sh
                   ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
         add_test(NAME pippin_detour_text
           COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/test/run_detour_text_test.sh
@@ -169,7 +193,8 @@ endif()
 # have both — and P5's RouteKit is exactly that: it links fvkit AND Routing,
 # which is why it is a module of its own and why it belongs on this line.
 add_library(pippin_core_deps INTERFACE)
-target_link_libraries(pippin_core_deps INTERFACE fv_fvkit fv_enc fv_osm fv_routing fv_routekit)
+target_link_libraries(pippin_core_deps INTERFACE fv_fvkit fv_enc fv_osm fv_routing fv_routekit
+  fv_pack)
 
 include(${CMAKE_SOURCE_DIR}/port/cmake/FvwStaticClosure.cmake)
 

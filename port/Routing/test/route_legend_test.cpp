@@ -98,7 +98,7 @@ TEST(RouteLegend, CityRulesTable) {
                         {"trunk", kTrunk, 8.0, "Last resort"},
                         {"residential + private", kPrivate, 20.0, "Last resort"},
                         {"motorway", kMotorway, 0, "Never"},
-                        {"steps", kSteps, 0, "Never"},
+                        {"steps", kSteps, 8.0 * 14.0 / 2.0, "Last resort"},
                         {"bicycle=no", kNoBicycles, 0, "Never"},
                     });
 }
@@ -123,7 +123,7 @@ TEST(RouteLegend, KiawahRulesTable) {
                         {"trunk", kTrunk, 0, "Never"},
                         {"residential + private", kPrivate, 0.675, "Most preferred"},
                         {"motorway", kMotorway, 0, "Never"},
-                        {"steps", kSteps, 0, "Never"},
+                        {"steps", kSteps, 8.0 * 12.0 / 2.0, "Last resort"},
                         {"bicycle=no", kNoBicycles, 0, "Never"},
                     });
 }
@@ -258,9 +258,9 @@ TEST(RouteLegend, LocksComeFromTheRuleFile) {
   const LegendCost no_bikes = CostOfTags(bike, kNoBicycles);
   EXPECT_TRUE(no_bikes.locked);
   EXPECT_EQ(no_bikes.lock_reason, "The map marks this way closed to bikes.");
-  // Steps are excluded by class but not locked: the rider may allow them.
+  // Steps are a last resort and not locked: the rider may exclude them.
   const LegendCost steps = CostOfTags(bike, kSteps);
-  EXPECT_TRUE(steps.excluded);
+  EXPECT_FALSE(steps.excluded);
   EXPECT_FALSE(steps.locked);
   EXPECT_EQ(steps.setting.setting, "classes.steps");
   const LegendCost primary = CostOfTags(bike, kPrimary);
@@ -280,7 +280,8 @@ TEST(RouteLegend, LocksComeFromTheRuleFile) {
   EXPECT_TRUE(open.excluded);
   EXPECT_FALSE(open.locked);
 
-  // A locked setting's stop is dropped; an excluded class's is applied.
+  // A locked setting's stop is dropped; an unlocked class's is applied, and
+  // the shipped stop (Last resort for steps) is no override.
   fv::routing::ProfileOverrides o;
   std::vector<std::string> ignored;
   ASSERT_TRUE(fv::routing::OverridesFromStops(bike, {{"classes.steps", 2}, {"classes.motorway", 2}},
@@ -288,7 +289,7 @@ TEST(RouteLegend, LocksComeFromTheRuleFile) {
                   .ok());
   EXPECT_EQ(o, (fv::routing::ProfileOverrides{{"classes.steps", 1.5}}));
   EXPECT_EQ(ignored, std::vector<std::string>{"classes.motorway"});
-  ASSERT_TRUE(fv::routing::OverridesFromStops(bike, {{"classes.steps", 5}}, &o).ok());
+  ASSERT_TRUE(fv::routing::OverridesFromStops(bike, {{"classes.steps", 4}}, &o).ok());
   EXPECT_TRUE(o.empty());
 }
 
@@ -530,7 +531,7 @@ TEST(RouteLegend, AtlantaStreetsEntries) {
                         {"route-local", "Most preferred"}, {"trail", "Most preferred"},
                         {"trail-unpaved", "Preferred"},  {"walk", "Most preferred"},
                         {"sidewalk", "Avoided"},         {"track", "Acceptable"},
-                        {"steps", "Never"},
+                        {"steps", "Last resort"},
                     });
 }
 

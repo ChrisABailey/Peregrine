@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "id": "peregrine.coverage",
+  "name": "Map Coverage",
+  "version": "1.0.0",
+  "publisher": "Peregrine",
+  "license": "LGPL-3.0-or-later",
+  "description": "Outlines the area of every catalogued map file, grouped by map type and scale in the layer manager; hovering a tile shows the file it comes from.",
+  "requires": { "peregrine": "0.1", "python": "3.10" },
+  "python_path": "python",
+  "overlays": [
+    { "id": "peregrine.coverage.overlay", "display_name": "Map Coverage",
+      "icon": "resources/coverage.svg", "kind": "static", "display_order": 30,
+      "implementation": { "python": "pycoverage:Coverage" },
+      "editor": { "python": "pycoverage:CoverageEditor" } }
+  ]
+}

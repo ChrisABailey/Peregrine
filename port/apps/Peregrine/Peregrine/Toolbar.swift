@@ -133,6 +133,7 @@ final class CommandToolbarItem: NSToolbarItem {
     private static func symbolImage(for icon: String, label: String) -> NSImage? {
         let symbols = [
             "zoom_in": "plus.magnifyingglass",
+            "magnifier": "magnifyingglass.circle",
             "zoom_out": "minus.magnifyingglass",
             "recenter": "scope",
             "grid": "grid",
@@ -171,6 +172,7 @@ final class CommandToolbarItem: NSToolbarItem {
             "undo": "arrow.uturn.backward",
             "redo": "arrow.uturn.forward",
             "elevation_profile": "chart.xyaxis.line",
+            "route_key": "slider.horizontal.3",
             "attribute_table": "tablecells",
             "layer_style": "paintpalette",
             "style_feature": "paintbrush",

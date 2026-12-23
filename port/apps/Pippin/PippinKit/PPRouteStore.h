@@ -388,6 +388,10 @@ class RouteStore {
   // guidance" state and is what a half-built route gives.
   const std::vector<fv::nav::Maneuver>& RouteManeuvers() const;
 
+  /// The beach stretches of that same line, indexing `RoutePath()`: the
+  /// detour's while there is one, empty with straight legs or no plan.
+  const std::vector<fv::RouteBeachStretch>& RouteBeach() const;
+
   // --- Dragging a waypoint -------------------------------------------------
   //
   // The edit itself is `fv::RouteEditSession`, whose `BeginDrag`/`DragTo`/

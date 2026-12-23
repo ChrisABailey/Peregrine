@@ -328,6 +328,38 @@ TEST_F(EditPointTest, TheFormEditsAPointAndUndoRestoresIt) {
   EXPECT_EQ(points_->Find(target_.id)->remarks, target_.remarks);
 }
 
+TEST_F(EditPointTest, TheFormShowsAndEditsExtraFields) {
+  points_->SetFields({{"operating_hours", "Operating hours", fv::PointFieldType::kText},
+                      {"seats", "Seats", fv::PointFieldType::kNumber},
+                      {"menu", "Menu", fv::PointFieldType::kUrl}});
+  fv::MapPoint withExtra = target_;
+  withExtra.extra = {{"seats", "40"}, {"legacy", "kept"}};
+  ASSERT_TRUE(points_->edit().Update(withExtra));
+
+  points_->SetSelected(target_.id);
+  ASSERT_TRUE(fd_.Run({"overlay.edit_feature"}).ok());
+  auto form = fd_.desk().feature_form();
+  ASSERT_NE(form, nullptr);
+  ASSERT_EQ(form->fields().size(), 9u);
+  EXPECT_EQ(form->fields()[6].title, "Operating hours");
+  EXPECT_EQ(form->fields()[6].text, "");
+  EXPECT_EQ(form->fields()[7].control, FormControl::kNumber);
+  EXPECT_EQ(form->fields()[7].text, "40");
+  EXPECT_EQ(form->fields()[8].control, FormControl::kUrl);
+
+  ASSERT_TRUE(form->SetText(6, "7am-9pm").ok());
+  ASSERT_TRUE(form->SetText(7, "").ok());
+  ASSERT_TRUE(form->SetText(8, "example.com/menu").ok());
+  ASSERT_TRUE(fd_.desk().ApplyFeatureForm().ok());
+
+  const fv::MapPoint* p = points_->Find(target_.id);
+  ASSERT_NE(p, nullptr);
+  EXPECT_EQ(p->extra.at("operating_hours"), "7am-9pm");
+  EXPECT_EQ(p->extra.count("seats"), 0u);
+  EXPECT_EQ(p->extra.at("menu"), "example.com/menu");
+  EXPECT_EQ(p->extra.at("legacy"), "kept");
+}
+
 TEST_F(EditPointTest, ThePointEditorOffersEditPoint) {
   int opened = 0;
   fv::desk::PointEditor editor([this] { return points_.get(); }, [&opened] { ++opened; });

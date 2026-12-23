@@ -58,8 +58,8 @@ if(FVW_BUILD_TESTS)
   add_dependencies(osm_overlay_test osm_overlay_package)
   target_compile_definitions(osm_overlay_test PRIVATE
     FV_PACKAGES_DIR="${CMAKE_BINARY_DIR}/packages"
-    FV_BASE_STYLE_JSON="${CMAKE_SOURCE_DIR}/port/Osm/styles/peregrine-osm.json"
-    FV_ALT_STYLE_JSON="${CMAKE_SOURCE_DIR}/port/Osm/styles/kiawah-trails.json")
+    FV_BASE_STYLE_JSON="${CMAKE_SOURCE_DIR}/port/Osm/styles/osm-bike-style.json"
+    FV_ALT_STYLE_JSON="${CMAKE_SOURCE_DIR}/port/Osm/styles/osm-beach-style.json")
   gtest_discover_tests(osm_overlay_test
     PROPERTIES ENVIRONMENT "FVW_TESTDATA_DIR=${CMAKE_SOURCE_DIR}/testdata")
 endif()

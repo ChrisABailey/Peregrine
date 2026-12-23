@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "fvkit/formats/enumerate.h"
+#include "fvkit/formats/frame_metadata.h"
 #include "fvkit/formats/source.h"
 
 namespace fv {
@@ -33,6 +34,10 @@ struct FormatFactories {
   std::function<std::shared_ptr<IRasterSource>()> make_raster_source;
   std::function<std::shared_ptr<IElevationSource>(const std::string& root_dir)>
       make_elevation_source;
+  /// Reads a frame file's own header metadata for display; null when the
+  /// format has no reader. A failure is the file's problem, not the caller's.
+  std::function<Status(const std::string& path, std::vector<FrameMetadataRow>* out)>
+      describe_frame;
 };
 
 // kInvalidArg on empty key or duplicate registration.

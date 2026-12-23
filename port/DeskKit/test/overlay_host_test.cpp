@@ -160,9 +160,9 @@ class LibraryHostTest : public OverlayHostTest {
   std::shared_ptr<fv::Overlay> overlay_;
 };
 
-TEST_F(LibraryHostTest, HostAnswersApi20) {
+TEST_F(LibraryHostTest, HostAnswersApi22) {
   EXPECT_EQ(lib_->host.api_major, 2u);
-  EXPECT_EQ(lib_->host.api_minor, 0u);
+  EXPECT_EQ(lib_->host.api_minor, 2u);
   EXPECT_NE(lib_->host.edited, nullptr);
 }
 

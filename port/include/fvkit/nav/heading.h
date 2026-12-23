@@ -63,6 +63,8 @@ struct ResolvedHeading {
   // MM4 wants this: a derived heading is noise at a standstill, and a symbol
   // that spins on the spot is the visible form of that.
   bool reported = false;
+  /// True when no course has been resolved yet and the compass stands in.
+  bool from_compass = false;
 };
 
 // Resolves a heading per fix, keeping the small position history the
@@ -104,12 +106,38 @@ class HeadingResolver {
 
   std::size_t history_size() const { return points_.size(); }
 
+  /// The device compass, true degrees clockwise. It is the heading until a
+  /// course is resolved (after construction, `Reset` or `RestartCourse`);
+  /// after that the last course holds and the compass is ignored.
+  void SetCompass(double true_deg);
+  /// Stops using the compass. A heading already taken from it is kept.
+  void ClearCompass();
+  bool has_compass() const { return has_compass_; }
+
+  /// Forgets that a course was resolved, so the compass leads again until the
+  /// next course. The position history is kept. For entering follow mode,
+  /// where a course held from an earlier stop may be stale.
+  void RestartCourse();
+
+  /// Below this speed (m/s) a fix's reported course is ignored and no course
+  /// is derived; the last course, or the compass before one, holds. Fixes
+  /// without a speed always count as moving. 0 (the default) disables it.
+  void SetMinCourseSpeed(double mps) { min_course_speed_mps_ = mps > 0.0 ? mps : 0.0; }
+  double min_course_speed() const { return min_course_speed_mps_; }
+
  private:
+  /// The heading to show when no course is being resolved by this fix.
+  ResolvedHeading Hold() const;
+
   double dpp_lat_ = 0.0;
   double dpp_lon_ = 0.0;
   std::size_t capacity_;
   std::deque<GeoPoint> points_;  // oldest first, newest last, all distinct
   ResolvedHeading current_;
+  bool course_held_ = false;  ///< a course was resolved since the last restart
+  bool has_compass_ = false;
+  double compass_deg_ = 0.0;
+  double min_course_speed_mps_ = 0.0;
 };
 
 // The derivation on its own, exposed because it is worth testing and reusing

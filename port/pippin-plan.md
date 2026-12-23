@@ -2620,7 +2620,7 @@ off-pack point message no longer names Kiawah. Data/ restaged to Kiawah afterwar
 both apps claim `pippin://`; the Atlanta `pippin.ini` keeps the Kiawah-specific comment above
 `[routing] graph`; not ridden for real.
 
-#### RG1 — more than one region in one app — **NOT PLANNED** (Chris, 2026-10-21: the app stays single-region)
+#### RG1 — more than one region in one app — **NOT PLANNED** (Chris, 2026-10-21: the app stays single-region) — **superseded 2026-12-08 by `port/pack-builder-plan.md` (PB-D3, PB-D4)**
 
 Once Atlanta exists, a phone that goes to both places wants both packs. Sketch only: the bundle
 (or `Documents/`, for a pack added later) holds several packs; the app opens the one whose bounds
@@ -3721,6 +3721,33 @@ interface (landscape) coordinates.
 - Tests: `PointStore.ADragWritesOnceOnReleaseAndSurvivesARelaunch`, `PointStore.ACancelledDragPutsThePointBack` (18/18 PointStore green).
 - Sim (iPhone 18 Pro Max, Kiawah): Retts Bluff dragged into the ocean, document row changed, position survived relaunch, dragged back;
   route Start waypoint still drags and replans; long press on empty map still opens the New Pin editor.
+
+### Field issues to fix (reported 2026-12-09, from the 2026-11-27 Kiawah ride)
+
+Evidence: `~/Downloads/ride-2026-11-27-1700.gpx` (1140 fixes, 1 Hz, Pippin's own recording;
+item 1 only — it stays inland).
+Not yet in the repo; copy it into testdata before working either item.
+
+1. **Side path shown on the road.** Riding a path about 8 m (25 ft) beside a road, the ownship
+   sat on the road and did not move back to the path. On screen this looks like the snapper
+   holding its current road (`stay_bonus_m`) when a parallel way is nearly as close. The GPX
+   also runs along the road, but the recorder writes the raw fix (`consumeRawFix:tick.snap.raw`,
+   `_recorder.Add(raw)`), so the snapper cannot be what put the track there. Check first
+   whether CoreLocation is matching to roads itself (`PPLocationSource`:
+   `kCLLocationAccuracyBestForNavigation`, `CLActivityTypeFitness`), or whether ~8 m is just
+   receiver error. Then fix the snapper so a parallel cycleway or path wins once the fixes'
+   course and offset favour it, not only by distance.
+2. **FIXED 2026-12-13 (seaward band, Chris's choice).** `nav::GuidanceBand`: on a beach
+   stretch the sea side allows `[beach] off_route_seaward_m` (200 m) before off route, landward
+   keeps 25 m; the side is the segment normal nearer `beach.faces_deg`; rejoin keeps the 10 m
+   gap below the band's limit; `GuidanceState::off_route_limit_m` lets the detour trigger keep
+   the along position on the band. Not yet ridden or replayed on the simulator. The
+   2026-11-27 GPX never reaches the beach (545 m inland at closest), so there was no measurement.
+   Original report: **"Off route" on the beach at low tide.** The beach leg follows the generated beach way,
+   which lies near the high-water line. At low tide the rider is on firm sand well seaward of
+   it, past the off-route distance, so guidance reported off route. Options: a wider off-route
+   tolerance on beach edges (BR), or measure against the beach corridor (high-water line to
+   the current predicted waterline) instead of the line.
 
 ### Open for Chris
 

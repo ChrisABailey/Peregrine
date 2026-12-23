@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+
 #include <filesystem>
 #include <fstream>
 #include <cstring>
@@ -135,6 +137,19 @@ TEST_F(LibraryPluginTest, HitTestFindsTheCentreAndEachRing) {
   EXPECT_EQ(hits[0].hint.tool_tip, "Ring 2: 2 nm");
 
   EXPECT_TRUE(HitsAt(NorthOfCentre(1.5 * kMetresPerNm)).empty());
+}
+
+TEST_F(LibraryPluginTest, GetInfoNamesItsEntryByWhatWasClicked) {
+  fv::app::ItemInfo* info = overlay_->AsItemInfo();
+  ASSERT_NE(info, nullptr);
+  std::optional<fv::app::ItemInfoSheet> sheet = info->InfoAt(proj_, NorthOfCentre(0), 3.0);
+  ASSERT_TRUE(sheet.has_value());
+  EXPECT_EQ(sheet->source, "Ring Centre");
+  sheet = info->InfoAt(proj_, NorthOfCentre(2 * kMetresPerNm), 3.0);
+  ASSERT_TRUE(sheet.has_value());
+  EXPECT_EQ(sheet->source, "Range Ring");
+  EXPECT_EQ(sheet->title, "Range Rings");
+  EXPECT_FALSE(info->InfoAt(proj_, NorthOfCentre(1.5 * kMetresPerNm), 3.0).has_value());
 }
 
 TEST_F(LibraryPluginTest, PropertiesRoundTripThroughTheSchema) {

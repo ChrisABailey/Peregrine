@@ -164,6 +164,13 @@ class MovingMapOverlay : public Overlay {
 
   FixQueue& queue() { return queue_; }
 
+  /// The device compass, true degrees. It aims the ship and the course-up map
+  /// until the resolver has a course (`HeadingResolver::SetCompass`); a change
+  /// of a degree or more re-aims the camera on the next tick without a fix.
+  /// Same thread as `Tick`.
+  void SetCompassHeading(double true_deg);
+  void ClearCompassHeading() { heading_.ClearCompass(); }
+
   // --- snap to road (MM5) -------------------------------------------------
 
   // Hand the overlay a road network and every fix is put on the road it is

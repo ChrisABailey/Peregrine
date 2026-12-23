@@ -511,15 +511,20 @@ void BindApp(py::module_& m) {
       "What Get Info shows about one item; an overlay's item_info returns one. "
       "`rows` is a copy on read: append with row().")
       .def(py::init([](std::string title, std::vector<fv::app::InfoRow> rows,
-                       std::string edit_label) {
+                       std::string edit_label, std::string source) {
              fv::app::ItemInfoSheet s;
              s.title = std::move(title);
              s.rows = std::move(rows);
              s.edit_label = std::move(edit_label);
+             s.source = std::move(source);
              return s;
            }),
-           "title"_a = "", "rows"_a = std::vector<fv::app::InfoRow>{}, "edit_label"_a = "")
+           "title"_a = "", "rows"_a = std::vector<fv::app::InfoRow>{}, "edit_label"_a = "",
+           "source"_a = "")
       .def_readwrite("title", &fv::app::ItemInfoSheet::title)
+      .def_readwrite("source", &fv::app::ItemInfoSheet::source,
+                     "This item's entry name on the map's Get Info menu, chosen per item; "
+                     "empty for the overlay's own name.")
       .def_readwrite("rows", &fv::app::ItemInfoSheet::rows)
       .def_readwrite("edit_label", &fv::app::ItemInfoSheet::edit_label,
                      "The context menu item that opens the overlay's editor; empty for none.")
@@ -532,6 +537,33 @@ void BindApp(py::module_& m) {
           },
           "section"_a, "key"_a, "value"_a, py::return_value_policy::reference_internal,
           "Appends a row; a section that differs from the previous row's starts a new section.");
+
+  py::class_<fv::app::SublayerNode>(
+      app, "SublayerNode",
+      "One row of an overlay's sublayer tree, listed under the layer in the layer "
+      "manager; an overlay's sublayers() returns a list of them. A row with "
+      "children shows the state of its leaves, so only a leaf's `shown` is read.")
+      .def(py::init([](std::string id, std::string label, bool shown, std::string detail,
+                       std::vector<fv::app::SublayerNode> children) {
+             fv::app::SublayerNode n;
+             n.id = std::move(id);
+             n.label = std::move(label);
+             n.shown = shown;
+             n.detail = std::move(detail);
+             n.children = std::move(children);
+             return n;
+           }),
+           "id"_a, "label"_a, "shown"_a = true, "detail"_a = "",
+           "children"_a = std::vector<fv::app::SublayerNode>{})
+      .def_readwrite("id", &fv::app::SublayerNode::id)
+      .def_readwrite("label", &fv::app::SublayerNode::label)
+      .def_readwrite("detail", &fv::app::SublayerNode::detail)
+      .def_readwrite("shown", &fv::app::SublayerNode::shown)
+      .def_readwrite("children", &fv::app::SublayerNode::children, "A copy on read.")
+      .def("__repr__", [](const fv::app::SublayerNode& n) {
+        return "<SublayerNode " + n.id + " '" + n.label + "' " + std::to_string(n.children.size()) +
+               " children>";
+      });
 
   py::enum_<PickPolicy>(app, "PickPolicy",
                         "How several answers under one point become one.")
@@ -987,6 +1019,8 @@ void BindApp(py::module_& m) {
                      "session returns at most this many after ranking. "
                      "0 = uncapped.")
       .def_readwrite("order", &SearchQuery::order)
+      .def_readwrite("house_number_fallback", &SearchQuery::house_number_fallback,
+                     "Retry without a leading house number when nothing matches.")
       .def("__repr__", [](const SearchQuery& q) {
         return "<SearchQuery '" + q.text + "'" +
                (q.area ? " in area" : "") + (q.near ? " near" : "") + ">";
@@ -1025,6 +1059,7 @@ void BindApp(py::module_& m) {
       .def_readwrite("match_quality", &SearchResult::match_quality,
                      "0 exact, 1 whole-string prefix, 2 token match.")
       .def_readwrite("feature", &SearchResult::feature)
+      .def_readwrite("house_number_dropped", &SearchResult::house_number_dropped)
       // Borrowed: the stack owns the overlay.
       .def_property_readonly(
           "overlay", [](const SearchResult& r) { return r.overlay; },

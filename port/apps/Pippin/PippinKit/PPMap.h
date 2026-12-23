@@ -62,6 +62,9 @@ typedef NS_ERROR_ENUM(PPErrorDomain, PPErrorCode) {
   PPErrorPointsFailed = 5,   ///< a saved point set would not read
   PPErrorRecordFailed = 6,   ///< a ride would not be written
   PPErrorChartImportFailed = 7, ///< a chart zip would not install or open
+  PPErrorPackSwitchFailed = 8,  ///< a pack could not be made active
+  PPErrorPackImportFailed = 9,  ///< a `.pippinpack` was refused or would not install
+  PPErrorPackRemoveFailed = 10, ///< an installed pack would not delete
 };
 
 /// Where the ship was, and pointing where, in the frame just drawn.
@@ -504,6 +507,34 @@ NS_SWIFT_SENDABLE
 @property(nonatomic, readonly) BOOL lineChanged;
 @end
 
+/// One of the data's read-only feature layers (`[layers] files`), as the
+/// Layers switches list it. A snapshot; `-[PPMap layers]` gives a fresh one.
+NS_SWIFT_SENDABLE
+@interface PPMapLayer : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+/// The pack-relative path from `layers.files`; the key a switch is stored under.
+@property(nonatomic, readonly, copy) NSString *file;
+/// `gpkg_contents.identifier`.
+@property(nonatomic, readonly, copy) NSString *name;
+@property(nonatomic, readonly, getter=isVisible) BOOL visible;
+@end
+
+/// A tapped feature of a visible layer: its title and non-empty fields,
+/// read-only.
+NS_SWIFT_SENDABLE
+@interface PPLayerFeature : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+@property(nonatomic, readonly, copy) NSString *title;
+@property(nonatomic, readonly, copy) NSString *layerName;
+/// A point's position, else the centre of the feature's extent.
+@property(nonatomic, readonly) PPGeoPoint coordinate;
+/// Field titles and their formatted values, in schema order.
+@property(nonatomic, readonly, copy) NSArray<NSString *> *fieldNames;
+@property(nonatomic, readonly, copy) NSArray<NSString *> *fieldValues;
+/// What a tap on each field opens (tel:, mailto:, https:), or "" for none.
+@property(nonatomic, readonly, copy) NSArray<NSString *> *fieldActionURLs;
+@end
+
 @interface PPMap : NSObject
 
 /// Opens the bundled data pack: the directory holding `pippin.ini` and
@@ -658,6 +689,13 @@ NS_SWIFT_SENDABLE
 /// is why `MapModel` keeps the loop awake with a content-dirty flag while a
 /// feed is running.
 - (void)pushFix:(PPFix *)fix NS_SWIFT_NAME(push(_:));
+
+/// Hands the device compass (true degrees) to the moving map. Render queue
+/// only. It aims the ship and the course-up map until a GPS course at riding
+/// speed (`movingmap.min_course_speed_mps`, 1.5 by default) takes over; each
+/// press of GPS hands back to the compass until the next riding fix.
+- (void)pushCompassHeading:(double)trueDegrees
+    NS_SWIFT_NAME(push(compassHeading:));
 
 /// Prepares the moving map for the first frame after the app was in the
 /// background. Render queue only.
@@ -1215,6 +1253,10 @@ NS_SWIFT_SENDABLE
 /// so the palette is fixed for a session.
 @property(nonatomic, readonly, copy) NSArray<PPPointSymbol *> *pointSymbols;
 
+/// The extra fields the point document declares, in display order. Read
+/// after `loadPoints`, like `pointSymbols`.
+@property(nonatomic, readonly, copy) NSArray<PPPointField *> *pointFields;
+
 /// Whether the points are drawn. Not persisted in the document, which is a
 /// set of places rather than a record of whether somebody had them switched
 /// on; the startup value is `points.visible` in `pippin.ini`.
@@ -1326,6 +1368,31 @@ NS_SWIFT_SENDABLE
                                          inViewport:(PPViewport *)viewport
                                           tolerance:(double)tolerance
     NS_SWIFT_NAME(chartFeatures(near:in:tolerance:));
+
+#pragma mark - Feature layers
+
+/// The data's feature layers in `layers.files` order, which is the draw
+/// order (later on top). Empty when the data names none.
+@property(nonatomic, readonly, copy) NSArray<PPMapLayer *> *layers;
+
+/// Sets every layer's visibility from the user's switches: a file in `off`
+/// is hidden, one in `on` is shown, any other keeps its `layers.hidden`
+/// default.
+- (void)applyLayerChoicesOff:(NSArray<NSString *> *)off
+                          on:(NSArray<NSString *> *)on
+    NS_SWIFT_NAME(applyLayerChoices(off:on:));
+
+/// Shows or hides the layer from `file`. A hidden layer is neither drawn
+/// nor searched. Render queue only.
+- (void)setLayerFile:(NSString *)file visible:(BOOL)visible
+    NS_SWIFT_NAME(setLayer(file:visible:));
+
+/// The topmost feature of a visible layer under `screenPoint`, or nil.
+/// Render queue only; coordinates as in `chartFeatureNear:inViewport:tolerance:`.
+- (nullable PPLayerFeature *)layerFeatureNear:(CGPoint)screenPoint
+                                   inViewport:(PPViewport *)viewport
+                                    tolerance:(double)tolerance
+    NS_SWIFT_NAME(layerFeature(near:in:tolerance:));
 
 #pragma mark - AIS traffic
 // The `fv.ais` overlay, drawn with the route and points. Render queue only.

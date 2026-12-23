@@ -45,7 +45,8 @@ int Usage() {
                "  fvgraph build -o OUT.fvroad INPUT.osm[.pbf] [INPUT ...]\n"
                "                [--drive-only] [--cycle-only] [--no-oneway]\n"
                "                [--ignore-access] [--ignore-turns] [--no-ferries]\n"
-               "                [--beach] [--dem DIR [--dem-open N] [--dem-close N]]\n"
+               "                [--beach] [--clip W,S,E,N]\n"
+               "                [--dem DIR [--dem-open N] [--dem-close N]]\n"
                "                (DIR: a DTED tree, or a folder of lidar GeoTIFF DEMs)\n"
                "  fvgraph info  GRAPH.fvroad\n"
                "  fvgraph route GRAPH.fvroad LAT1 LON1 LAT2 LON2\n"
@@ -61,7 +62,7 @@ int Usage() {
                "  fvgraph profiles [RULES.json]\n"
                "\n"
                "  --profile takes its weights from the JSON rule file, which is\n"
-               "  reread whenever it changes — see rules/route-weights.json.\n"
+               "  reread whenever it changes — see rules/bike-weights-beach.json.\n"
                "  --via adds an ordered stop between the two ends; repeat it for\n"
                "  more. The route goes THROUGH each stop rather than restarting\n"
                "  at it, so signage at a stop binds and it does not turn round\n"
@@ -118,6 +119,12 @@ int Build(int argc, char** argv) {
       options.include_ferries = false;
     } else if (a == "--beach") {
       options.beaches = true;
+    } else if (a == "--clip" && i + 1 < argc) {
+      double w, s, e, n;
+      if (std::sscanf(argv[++i], "%lf,%lf,%lf,%lf", &w, &s, &e, &n) != 4 || w >= e || s >= n)
+        return Usage();
+      options.clip = true;
+      options.clip_box = fv::GeoRect{{s, w}, {n, e}};
     } else if (a == "--dem" && i + 1 < argc) {
       dem_dir = argv[++i];
     } else if (a == "--dem-open" && i + 1 < argc) {
@@ -181,6 +188,11 @@ int Build(int argc, char** argv) {
               static_cast<long long>(stats.ways_seen),
               static_cast<long long>(stats.ways_kept),
               static_cast<long long>(stats.ways_dropped_access));
+  if (options.clip) {
+    std::printf("  clip             %lld nodes inside, %lld ways outside\n",
+                static_cast<long long>(stats.clip_nodes_inside),
+                static_cast<long long>(stats.ways_clipped));
+  }
   std::printf("  nodes needed/res %lld / %lld\n", static_cast<long long>(stats.nodes_needed),
               static_cast<long long>(stats.nodes_resolved));
   std::printf("  edges            %lld (%lld dropped, ran off the extract)\n",

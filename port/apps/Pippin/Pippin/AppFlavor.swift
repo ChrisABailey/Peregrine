@@ -57,6 +57,10 @@ enum AppFlavor: String {
     /// stops form rather than on a destination search.
     var appendsStops: Bool { self == .osprey }
 
+    /// Routes start from search: the route tool plans as stops are chosen,
+    /// offers Go Now, and Cancel puts back the route it opened on.
+    var searchFirst: Bool { self == .pippin }
+
     /// A course-over-ground vector ahead of the ship and COG in the trip bar.
     var showsCourseOverGround: Bool { self == .osprey }
 
@@ -69,6 +73,9 @@ enum AppFlavor: String {
 
     /// Live AIS traffic from Open Waters, offered in the map menu.
     var offersAisTraffic: Bool { self == .osprey }
+
+    /// Offers the Map Packs sheet and opens `.pippinpack` files.
+    var offersMapPacks: Bool { self == .pippin }
 
     /// Route markers and AIS targets grow with the Symbol Size setting.
     var overlaysFollowSymbolSize: Bool { self == .osprey }

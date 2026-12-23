@@ -52,7 +52,8 @@ class RingsOverlay : public fv::Overlay, public fv::app::Properties {
   void SetPlacing(bool on) { placing_ = on; }
 
   fv::Status OnDraw(const fv::MapProjection& proj, fv::ICanvas& canvas) override {
-    {
+    // An inset (the magnifier) is not the view later clicks are measured against.
+    if (!proj.Inset()) {
       std::lock_guard<std::mutex> lock(proj_mutex_);
       last_proj_ = proj;
     }

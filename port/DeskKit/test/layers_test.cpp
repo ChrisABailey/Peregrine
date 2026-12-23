@@ -4,6 +4,7 @@
 // See COPYING.LESSER and NOTICE.md for the full licensing picture.
 #include <gtest/gtest.h>
 
+#include <map>
 #include <string>
 
 #include "fv_desk_base_map.h"
@@ -170,3 +171,69 @@ TEST_F(LayersTest, TheToolbarToggleFollowsWhatTheShellReports) {
 }
 
 }  // namespace
+
+namespace {
+
+/// A static overlay with a two-level sublayer tree: "raster" > {"cadrg", "geotiff"}, and a leaf "osm".
+class TreeOverlay : public fv::Overlay, public fv::app::Sublayers {
+ public:
+  TreeOverlay() : Overlay("Tree") {}
+  fv::app::Sublayers* AsSublayers() override { return this; }
+  std::vector<fv::app::SublayerNode> SublayerTree() override {
+    fv::app::SublayerNode raster{"raster", "Raster", "", true, {}};
+    raster.children.push_back({"cadrg", "CADRG", "3 files", shown_["cadrg"], {}});
+    raster.children.push_back({"geotiff", "GeoTIFF", "", shown_["geotiff"], {}});
+    return {raster, {"osm", "OpenStreetMap", "", shown_["osm"], {}}};
+  }
+  void SetSublayersShown(const std::vector<std::string>& ids, bool shown) override {
+    calls.push_back(ids);
+    for (const std::string& id : ids) shown_[id] = shown;
+  }
+  std::vector<std::vector<std::string>> calls;
+
+ private:
+  std::map<std::string, bool> shown_{{"cadrg", true}, {"geotiff", false}, {"osm", true}};
+};
+
+}  // namespace
+
+TEST_F(LayersTest, SublayerTreeIsListedFlatWithParentStateFromItsLeaves) {
+  fv::app::OverlayTypeDesc d;
+  d.id = "test.tree";
+  d.display_name = "Tree";
+  d.factory = [] { return std::make_shared<TreeOverlay>(); };
+  ASSERT_TRUE(fd_.desk().types().Register(d).ok());
+  ASSERT_TRUE(fd_.desk().session().ToggleStatic("test.tree") == fv::app::FlowResult::kDone);
+  auto tree = std::static_pointer_cast<TreeOverlay>(fd_.desk().overlays().FirstOfType("test.tree"));
+  ASSERT_NE(tree, nullptr);
+
+  std::vector<LayerRow> rows = Rows();
+  size_t row = 0;
+  while (row < rows.size() && rows[row].overlay != tree.get()) ++row;
+  ASSERT_LT(row, rows.size());
+  const auto& subs = rows[row].sublayers;
+  ASSERT_EQ(subs.size(), 4u);
+  EXPECT_EQ(subs[0].label, "Raster");
+  EXPECT_EQ(subs[0].depth, 0);
+  EXPECT_TRUE(subs[0].has_children);
+  EXPECT_EQ(subs[0].shown, 1);  // one of two leaves shown
+  EXPECT_EQ(subs[1].label, "CADRG");
+  EXPECT_EQ(subs[1].depth, 1);
+  EXPECT_EQ(subs[1].detail, "3 files");
+  EXPECT_EQ(subs[1].shown, 2);
+  EXPECT_EQ(subs[2].shown, 0);
+  EXPECT_EQ(subs[3].label, "OpenStreetMap");
+  EXPECT_EQ(subs[3].depth, 0);
+  // Every other layer has none.
+  EXPECT_TRUE(rows[row == 0 ? 1 : 0].sublayers.empty());
+
+  // A parent's check box sets every leaf under it in one call.
+  const uint64_t gen = fd_.desk().LayersGeneration();
+  ASSERT_TRUE(fd_.desk().SetSublayerShown(row, 0, true).ok());
+  ASSERT_EQ(tree->calls.size(), 1u);
+  EXPECT_EQ(tree->calls[0], (std::vector<std::string>{"cadrg", "geotiff"}));
+  EXPECT_GT(fd_.desk().LayersGeneration(), gen);
+  EXPECT_EQ(Rows()[row].sublayers[0].shown, 2);
+  EXPECT_EQ(fd_.desk().SetSublayerShown(row, 9, true).code, fv::kInvalidArg);
+  EXPECT_EQ(fd_.desk().SetSublayerShown(row == 0 ? 1 : 0, 0, true).code, fv::kUnsupported);
+}

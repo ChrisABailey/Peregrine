@@ -1,7 +1,7 @@
 {
   "version": 8,
   "name": "Kiawah Trails",
-  "id": "kiawah-trails",
+  "id": "osm-beach-style",
   "metadata": {
     "peregrine:note": "A base map for riding and walking on Kiawah Island, against the peregrine tilemaker profile (OpenMapTiles plus the golf layer). The bike network is the strongest line on the map, walking routes second, golf third, and roads recede to a quiet white. Written inside the subset in style-readme.md.",
     "peregrine:palette": "Land #f3eee3, water #a3cfdc, marsh #cfd8b8, beach #f6e6bf, course #d6e8bd, fairway #c3df9f, green #86c86a, bunker #efdcaa, bike #c0c0c0 cased #404040, walk #8a5236, boardwalk #b98a55, golf path #8a9e76.",

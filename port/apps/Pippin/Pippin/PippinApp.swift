@@ -10,6 +10,8 @@ import SwiftUI
 
 @main
 struct PippinApp: App {
+    @ObservedObject private var packs = PackSwitch.shared
+
     init() {
         #if DEBUG
         MetricsArchive.shared.start()
@@ -34,21 +36,40 @@ struct PippinApp: App {
     }
     #endif
 
+    #if targetEnvironment(macCatalyst)
+    /// The Open Pack panel, shown from the File menu.
+    @State private var packImporterShown = false
+    #endif
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG
             switch probe {
             case "pixel": PixelProbeScreen()
             case "viewport": ViewportProbeScreen()
-            default: MapScreen()
+            default: mainScreen
             }
             #else
-            MapScreen()
+            mainScreen
             #endif
         }
         // A chart download that finished or failed while the app was suspended.
         .backgroundTask(.urlSession(ChartDownloader.sessionIdentifier)) {
             await ChartDownloader.shared.handleBackgroundEvents()
         }
+        #if targetEnvironment(macCatalyst)
+        .defaultSize(width: 1280, height: 860)
+        .commands { PackCommands(importerShown: $packImporterShown) }
+        #endif
+    }
+
+    /// The map, rebuilt on a pack switch; on the Mac, inside the window with
+    /// the pack sidebar.
+    @ViewBuilder private var mainScreen: some View {
+        #if targetEnvironment(macCatalyst)
+        MacWindow(importerShown: $packImporterShown)
+        #else
+        MapScreen().id(packs.generation)
+        #endif
     }
 }

@@ -55,6 +55,7 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
   BOOL _wantsUpdates;   // `start` was called; the intent, not the hardware
   BOOL _updatesLive;    // `startUpdatingLocation` has actually been called
   BOOL _updatesPaused;  // CoreLocation paused a live run on its own
+  BOOL _headingLive;    // `startUpdatingHeading` has been called
 }
 
 - (instancetype)init {
@@ -75,6 +76,10 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
   // after a fix has said the ship is nowhere near the screen.
   _accuracyMode = PPLocationAccuracyModeNavigation;
   [self applyAccuracyMode];
+
+  // Two degrees: below that the map would re-aim for hand tremor.
+  _manager.headingFilter = 2.0;
+  _manager.headingOrientation = CLDeviceOrientationPortrait;
 
   _authorization = Translate(_manager.authorizationStatus);
   return self;
@@ -143,6 +148,7 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
 
 - (void)dealloc {
   [_manager stopUpdatingLocation];
+  [_manager stopUpdatingHeading];
   _manager.delegate = nil;
 }
 
@@ -184,6 +190,46 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
     _updatesLive = NO;
   }
   _updatesPaused = NO;
+  [self applyHeadingUpdates];
+}
+
+- (void)setHeadingUpdatesEnabled:(BOOL)enabled {
+  if (enabled == _headingUpdatesEnabled) return;
+  _headingUpdatesEnabled = enabled;
+  [self applyHeadingUpdates];
+}
+
+/// Starts or stops the compass to match the switch and the location run.
+- (void)applyHeadingUpdates {
+  const BOOL want = _headingUpdatesEnabled && _updatesLive &&
+                    [CLLocationManager headingAvailable];
+  if (want == _headingLive) return;
+  _headingLive = want;
+  if (want) {
+    [_manager startUpdatingHeading];
+  } else {
+    [_manager stopUpdatingHeading];
+  }
+}
+
+- (void)setInterfaceOrientation:(PPInterfaceOrientation)orientation {
+  _interfaceOrientation = orientation;
+  // Interface landscape-left is the device turned to landscape-right: the
+  // two enums name opposite sides.
+  switch (orientation) {
+    case PPInterfaceOrientationPortrait:
+      _manager.headingOrientation = CLDeviceOrientationPortrait;
+      break;
+    case PPInterfaceOrientationPortraitUpsideDown:
+      _manager.headingOrientation = CLDeviceOrientationPortraitUpsideDown;
+      break;
+    case PPInterfaceOrientationLandscapeLeft:
+      _manager.headingOrientation = CLDeviceOrientationLandscapeRight;
+      break;
+    case PPInterfaceOrientationLandscapeRight:
+      _manager.headingOrientation = CLDeviceOrientationLandscapeLeft;
+      break;
+  }
 }
 
 - (void)startUpdatesIfPermitted {
@@ -193,6 +239,7 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
   [_manager startUpdatingLocation];
   _updatesLive = YES;
   _updatesPaused = NO;
+  [self applyHeadingUpdates];
 }
 
 // MARK: - CLLocationManagerDelegate (main thread, per the header)
@@ -208,6 +255,7 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
     // Permission withdrawn while running (Settings, or a screen-time rule).
     [manager stopUpdatingLocation];
     _updatesLive = NO;
+    [self applyHeadingUpdates];
   }
 
   if ([self.delegate respondsToSelector:@selector(locationSource:
@@ -231,6 +279,16 @@ PPLocationSample SampleFromLocation(CLLocation* l) {
         [[PPFix alloc] initWithSample:SampleFromLocation(location)];
     _lastFix = fix;
     [self.delegate locationSource:self didProduceFix:fix];
+  }
+}
+
+- (void)locationManager:(CLLocationManager*)manager
+       didUpdateHeading:(CLHeading*)heading {
+  // A negative true heading means no location to correct magnetic north
+  // with; a negative accuracy means the reading is not valid.
+  if (heading.trueHeading < 0.0 || heading.headingAccuracy < 0.0) return;
+  if ([self.delegate respondsToSelector:@selector(locationSource:didProduceHeading:)]) {
+    [self.delegate locationSource:self didProduceHeading:heading.trueHeading];
   }
 }
 

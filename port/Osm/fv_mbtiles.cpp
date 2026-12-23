@@ -272,6 +272,13 @@ const std::string* MbtilesFile::Metadata(const std::string& key) const {
   return impl_->Get(key);
 }
 
+std::vector<std::string> MbtilesFile::MetadataKeys() const {
+  std::vector<std::string> keys;
+  keys.reserve(impl_->metadata.size());
+  for (const auto& kv : impl_->metadata) keys.push_back(kv.first);
+  return keys;
+}
+
 bool MbtilesFile::has_declared_bounds() const {
   return impl_->has_declared_bounds;
 }

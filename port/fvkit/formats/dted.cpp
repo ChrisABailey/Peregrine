@@ -11,11 +11,14 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <system_error>
 
 #include "fv_dted_cell.h"
+#include "fvkit/formats/frame_metadata.h"
 #include "fvkit/formats/scan_interrupt.h"
 
 namespace fs = std::filesystem;
@@ -207,6 +210,129 @@ bool DtedElevationSource::PostSpacing(const GeoPoint& p, double* lat_deg,
   if (lat_deg != nullptr) *lat_deg = 1.0 / (ns - 1);
   if (lon_deg != nullptr) *lon_deg = 1.0 / (ew - 1);
   return true;
+}
+
+// MARK: Header metadata
+
+namespace {
+
+constexpr size_t kUhlLen = 80, kDsiLen = 648, kAccLen = 2700;
+
+/// `len` bytes of `rec` from `off`, trailing and leading blanks removed.
+std::string Field(const std::string& rec, size_t off, size_t len) {
+  if (off >= rec.size()) return std::string();
+  std::string v = rec.substr(off, std::min(len, rec.size() - off));
+  const size_t b = v.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) return std::string();
+  return v.substr(b, v.find_last_not_of(" \t\r\n") - b + 1);
+}
+
+/// "0820000W" (DDDMMSSH) as 82°00'00" W; anything else verbatim.
+std::string DmsField(const std::string& v) {
+  if (v.size() != 8 && v.size() != 7) return v;
+  const size_t d = v.size() - 5;  // DDD or DD
+  for (size_t i = 0; i + 1 < v.size(); ++i)
+    if (!std::isdigit((unsigned char)v[i])) return v;
+  return std::to_string(std::atoi(v.substr(0, d).c_str())) + "\xC2\xB0" + v.substr(d, 2) + "'" +
+         v.substr(d + 2, 2) + "\" " + v.back();
+}
+
+/// Tenths of an arc second ("0030") as 3.0".
+std::string IntervalField(const std::string& v) {
+  if (v.empty() || v.find_first_not_of("0123456789") != std::string::npos) return v;
+  const int t = std::atoi(v.c_str());
+  return std::to_string(t / 10) + "." + std::to_string(t % 10) + "\"";
+}
+
+/// A YYMM date as YYYY-MM; DTED predates 2000, so a year from 60 up is 19YY.
+std::string YymmField(const std::string& v) {
+  if (v.size() != 4 || v.find_first_not_of("0123456789") != std::string::npos) return v;
+  if (v == "0000") return std::string();
+  const int yy = std::atoi(v.substr(0, 2).c_str());
+  return std::to_string(yy >= 60 ? 1900 + yy : 2000 + yy) + "-" + v.substr(2, 2);
+}
+
+/// Accuracy in meters, or "NA" when the producer gave none.
+std::string MetersField(const std::string& v) {
+  if (v.empty() || v == "NA") return v;
+  if (v.find_first_not_of("0123456789") != std::string::npos) return v;
+  return std::to_string(std::atoi(v.c_str())) + " m";
+}
+
+/// A one-letter classification code with its name.
+std::string SecurityField(const std::string& v) {
+  if (v.empty()) return v;
+  const char c = (char)std::toupper((unsigned char)v[0]);
+  const char* name = c == 'U' ? "Unclassified" : c == 'C' ? "Confidential"
+                   : c == 'S' ? "Secret" : c == 'R' ? "Restricted" : nullptr;
+  return name ? std::string(name) + " (" + v + ")" : v;
+}
+
+}  // namespace
+
+Status DescribeDtedFrame(const std::string& path, std::vector<FrameMetadataRow>* out) {
+  if (out == nullptr) return Status::Error(kInvalidArg, "out is null");
+  out->clear();
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return Status::Error(kIoError, "cannot open " + path);
+  // A tape-style file puts VOL/HDR records ahead of the UHL.
+  std::string head(4096, '\0');
+  in.read(&head[0], (std::streamsize)head.size());
+  head.resize((size_t)in.gcount());
+  const size_t uhl_at = head.find("UHL1");
+  if (uhl_at == std::string::npos || uhl_at % kUhlLen != 0)
+    return Status::Error(kUnsupported, "no DTED UHL record in " + path);
+  std::string recs(kUhlLen + kDsiLen + kAccLen, ' ');
+  in.clear();
+  in.seekg((std::streamoff)uhl_at);
+  in.read(&recs[0], (std::streamsize)recs.size());
+  recs.resize((size_t)in.gcount());
+  if (recs.size() < kUhlLen) return Status::Error(kIoError, "short UHL record in " + path);
+
+  auto add = [out](const char* key, std::string value) {
+    if (!value.empty()) out->push_back(FrameMetadataRow{key, std::move(value)});
+  };
+  const std::string uhl = recs.substr(0, kUhlLen);
+  add("Origin longitude", DmsField(Field(uhl, 4, 8)));
+  add("Origin latitude", DmsField(Field(uhl, 12, 8)));
+  add("Longitude interval", IntervalField(Field(uhl, 20, 4)));
+  add("Latitude interval", IntervalField(Field(uhl, 24, 4)));
+  add("Vertical accuracy (UHL)", MetersField(Field(uhl, 28, 4)));
+  add("Security (UHL)", SecurityField(Field(uhl, 32, 3)));
+  add("Unique reference (UHL)", Field(uhl, 35, 12));
+  add("Longitude lines", Field(uhl, 47, 4));
+  add("Latitude points", Field(uhl, 51, 4));
+
+  if (recs.size() >= kUhlLen + kDsiLen && recs.compare(kUhlLen, 3, "DSI") == 0) {
+    const std::string dsi = recs.substr(kUhlLen, kDsiLen);
+    add("Security (DSI)", SecurityField(Field(dsi, 3, 1)));
+    add("Release marking", Field(dsi, 4, 2));
+    add("Handling", Field(dsi, 6, 27));
+    add("Series", Field(dsi, 59, 5));
+    add("Unique reference (DSI)", Field(dsi, 64, 15));
+    add("Edition", Field(dsi, 87, 2));
+    add("Match/merge version", Field(dsi, 89, 1));
+    add("Maintenance date", YymmField(Field(dsi, 90, 4)));
+    add("Match/merge date", YymmField(Field(dsi, 94, 4)));
+    add("Producer", Field(dsi, 102, 8));
+    std::string spec = Field(dsi, 126, 9);
+    const std::string change = Field(dsi, 135, 2);
+    if (!spec.empty() && !change.empty()) spec += " change " + change;
+    add("Product specification", spec);
+    add("Specification date", YymmField(Field(dsi, 137, 4)));
+    add("Vertical datum", Field(dsi, 141, 3));
+    add("Horizontal datum", Field(dsi, 144, 5));
+    add("Collection system", Field(dsi, 149, 10));
+    add("Compilation date", YymmField(Field(dsi, 159, 4)));
+  }
+  const size_t acc_at = kUhlLen + kDsiLen;
+  if (recs.size() >= acc_at + 19 && recs.compare(acc_at, 3, "ACC") == 0) {
+    add("Absolute horizontal accuracy", MetersField(Field(recs, acc_at + 3, 4)));
+    add("Absolute vertical accuracy", MetersField(Field(recs, acc_at + 7, 4)));
+    add("Relative horizontal accuracy", MetersField(Field(recs, acc_at + 11, 4)));
+    add("Relative vertical accuracy", MetersField(Field(recs, acc_at + 15, 4)));
+  }
+  return Status::Ok();
 }
 
 }  // namespace fv

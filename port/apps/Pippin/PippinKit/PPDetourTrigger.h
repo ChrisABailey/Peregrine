@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -30,7 +31,8 @@ struct DetourTriggerSettings {
   double trend_s = 5.0;
   /// A cross-track error this much smaller than that counts as heading back.
   double closing_m = 2.0;
-  /// The guidance's off-route distance: along is kept only within it.
+  /// The guidance's off-route distance: along is kept only within it, or
+  /// within the state's own limit where a beach band makes that wider.
   double on_line_m = 25.0;
   /// A derived heading needs this much movement since the last one.
   double heading_step_m = 3.0;
@@ -66,7 +68,9 @@ class DetourTrigger {
         samples_.clear();
       }
     }
-    if (state.valid && state.on_route && state.cross_track_m <= settings_.on_line_m) {
+    // A beach band lets the rider ride well off the line and still be on it.
+    const double on_line_m = std::max(settings_.on_line_m, state.off_route_limit_m);
+    if (state.valid && state.on_route && state.cross_track_m <= on_line_m) {
       last_along_m_ = state.along_m;
       has_line_along_ = true;
     } else if (state.valid && !has_line_along_) {

@@ -122,11 +122,29 @@ struct GuidanceSettings {
   double off_route_hold_s = 5.0;
   double rejoin_m = 15.0;
 
-  // Arrived within this of the route's end.
+  // Arrived within this of the route's end, and on the line rather than in
+  // the off-route hold.
   double arrive_m = 15.0;
 
   // How far either side of the last projection the next one is looked for.
   double search_window_m = 150.0;
+};
+
+/// A run of the route where the rider may be well off the line on one side
+/// without being off route: a beach, whose sand reaches past the mapped
+/// high-water line at low tide. Only that side gets the wider limit.
+struct GuidanceBand {
+  /// Vertex indices into the route geometry; the band covers the segments
+  /// from `geometry_begin` up to `geometry_end`.
+  std::size_t geometry_begin = 0;
+  std::size_t geometry_end = 0;
+  /// The direction the wide side faces as a whole, degrees true. Each
+  /// segment takes whichever of its two normals lies nearer, so a curving
+  /// shore keeps the sea on the correct side.
+  double faces_deg = 0.0;
+  /// The off-route distance on that side, metres. Rejoining on that side
+  /// keeps the settings' hysteresis gap below it.
+  double off_route_m = 0.0;
 };
 
 // What a banner draws. Valid only once a route, a maneuver list and one fix
@@ -135,8 +153,16 @@ struct GuidanceState {
   bool valid = false;
   bool on_route = true;
 
-  // False once the destination is reached, or when every maneuver is behind
-  // the rider. There is nothing more to say and `next_*` mean nothing.
+  // True once the rider has been on the line. Until then `on_route` only
+  // means the off-route hold has not run out.
+  bool joined = false;
+
+  // Whether `along_m` and `remaining_m` describe the rider. Off the line they
+  // describe its nearest point, which can be the end at any distance.
+  bool progress_known() const { return valid && on_route && joined; }
+
+  // False until the rider has first been on the line, once the destination is
+  // reached, or when every maneuver is behind the rider. There is nothing more to say and `next_*` mean nothing.
   bool has_next = false;
   std::size_t next_index = 0;
   ManeuverType next_type = ManeuverType::kStraight;
@@ -151,6 +177,10 @@ struct GuidanceState {
   double along_m = 0.0;
   double cross_track_m = 0.0;
   double remaining_m = 0.0;
+
+  /// The off-route distance that applied to this fix: the settings' value,
+  /// or a band's when the rider is on its wide side.
+  double off_route_limit_m = 0.0;
 
   // The speed the rings were sized from, whether the fix carried one or it
   // was derived from the previous fix.
@@ -172,8 +202,9 @@ class Guidance {
   const GuidanceSettings& settings() const { return settings_; }
 
   // Replaces the route and starts over. Fewer than two geometry points, or no
-  // maneuvers, is no guidance at all.
-  void SetRoute(std::vector<GeoPoint> geometry, std::vector<Maneuver> maneuvers);
+  // maneuvers, is no guidance at all. `bands` index `geometry`.
+  void SetRoute(std::vector<GeoPoint> geometry, std::vector<Maneuver> maneuvers,
+                std::vector<GuidanceBand> bands = {});
   void ClearRoute() { SetRoute({}, {}); }
   bool has_route() const { return geometry_.size() >= 2 && !maneuvers_.empty(); }
 
@@ -191,8 +222,14 @@ class Guidance {
   // Along-route position of `p`, searching `window_m` either side of
   // `near_along_m` (a negative window searches the whole route). False when
   // there is no route to project onto.
+  // `limit_m` receives the off-route distance that applies there.
   bool Project(const GeoPoint& p, double near_along_m, double window_m,
-               double* along_m, double* cross_m) const;
+               double* along_m, double* cross_m, double* limit_m) const;
+
+  // The off-route distance for a point `p` whose nearest point on segment
+  // `segment` is `foot`.
+  double OffRouteLimit(const GeoPoint& p, std::size_t segment, const GeoPoint& foot,
+                       double segment_bearing_deg) const;
 
   // The ring radii at `speed_mps`, in metres.
   double HeadsUpMeters(double speed_mps) const;
@@ -204,6 +241,7 @@ class Guidance {
   std::vector<GeoPoint> geometry_;
   std::vector<double> cumulative_;  // along-route metres at each vertex
   std::vector<Maneuver> maneuvers_;
+  std::vector<GuidanceBand> bands_;
 
   // Rings already spent, one bit per GuidanceRing, per maneuver.
   std::vector<unsigned char> fired_;

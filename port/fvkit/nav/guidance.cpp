@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "fvkit/nav/road_snap.h"  // ProjectOntoSegment — the port's metre
+#include "fvkit/nav/wind.h"       // SeawardOf, TrueBearingDeg
 
 namespace fv {
 namespace nav {
@@ -67,13 +68,16 @@ const char* GuidanceRingName(GuidanceRing ring) {
 }
 
 void Guidance::SetRoute(std::vector<GeoPoint> geometry,
-                        std::vector<Maneuver> maneuvers) {
+                        std::vector<Maneuver> maneuvers,
+                        std::vector<GuidanceBand> bands) {
   geometry_ = std::move(geometry);
   maneuvers_ = std::move(maneuvers);
+  bands_ = std::move(bands);
   cumulative_.clear();
   if (geometry_.size() < 2 || maneuvers_.empty()) {
     geometry_.clear();
     maneuvers_.clear();
+    bands_.clear();
   } else {
     cumulative_.assign(geometry_.size(), 0.0);
     for (std::size_t i = 1; i < geometry_.size(); ++i) {
@@ -110,13 +114,27 @@ double Guidance::AtMeters(double speed_mps) const {
   return travelled > settings_.at_m ? travelled : settings_.at_m;
 }
 
+double Guidance::OffRouteLimit(const GeoPoint& p, std::size_t segment,
+                               const GeoPoint& foot, double segment_bearing_deg) const {
+  for (const GuidanceBand& band : bands_) {
+    if (segment < band.geometry_begin || segment >= band.geometry_end) continue;
+    if (band.off_route_m <= settings_.off_route_m) continue;
+    const double normal = SeawardOf(segment_bearing_deg, band.faces_deg);
+    double off = std::fmod(TrueBearingDeg(foot, p) - normal + 540.0, 360.0) - 180.0;
+    if (std::fabs(off) < 90.0) return band.off_route_m;
+  }
+  return settings_.off_route_m;
+}
+
 bool Guidance::Project(const GeoPoint& p, double near_along_m, double window_m,
-                       double* along_m, double* cross_m) const {
+                       double* along_m, double* cross_m, double* limit_m) const {
   if (geometry_.size() < 2) return false;
 
   bool have_best = false;
   double best_cross = 0.0;
   double best_along = 0.0;
+  std::size_t best_segment = 0;
+  SegmentProjection best_projection;
 
   for (std::size_t i = 0; i + 1 < geometry_.size(); ++i) {
     if (window_m >= 0.0) {
@@ -131,11 +149,16 @@ bool Guidance::Project(const GeoPoint& p, double near_along_m, double window_m,
     have_best = true;
     best_cross = projection.distance_m;
     best_along = cumulative_[i] + projection.along_m;
+    best_segment = i;
+    best_projection = projection;
   }
 
   if (!have_best) return false;
   *along_m = best_along;
   *cross_m = best_cross;
+  *limit_m = bands_.empty() ? settings_.off_route_m
+                            : OffRouteLimit(p, best_segment, best_projection.point,
+                                            best_projection.bearing_deg);
   return true;
 }
 
@@ -166,25 +189,34 @@ std::vector<GuidanceEvent> Guidance::OnFix(const PositionFix& fix) {
   // it gives is off route anyway.
   double along = 0.0;
   double cross = 0.0;
+  double limit = settings_.off_route_m;
   const bool first = !have_fix_;
   if (!Project(here, last_along_m_, first ? -1.0 : settings_.search_window_m,
-               &along, &cross)) {
+               &along, &cross, &limit)) {
     return events;
   }
-  if (!first && cross > settings_.off_route_m) {
+  if (!first && cross > limit) {
     double wide_along = 0.0;
     double wide_cross = 0.0;
-    if (Project(here, 0.0, -1.0, &wide_along, &wide_cross) && wide_cross < cross) {
+    double wide_limit = settings_.off_route_m;
+    if (Project(here, 0.0, -1.0, &wide_along, &wide_cross, &wide_limit) &&
+        wide_cross < cross) {
       along = wide_along;
       cross = wide_cross;
+      limit = wide_limit;
     }
   }
+  const bool near_line = cross <= limit;
+  if (near_line) state_.joined = true;
+
+  // A band keeps the settings' hysteresis gap below its own limit.
+  const double rejoin = limit - (settings_.off_route_m - settings_.rejoin_m);
 
   // --- on route / off route, before anything is announced -----------------
   const bool was_on_route = state_.on_route || first;
   bool on_route = was_on_route;
   if (was_on_route) {
-    if (cross > settings_.off_route_m) {
+    if (cross > limit) {
       if (!leaving_) {
         leaving_ = true;
         leaving_since_s_ = fix.time_s;
@@ -205,7 +237,7 @@ std::vector<GuidanceEvent> Guidance::OnFix(const PositionFix& fix) {
     } else {
       leaving_ = false;
     }
-  } else if (cross <= settings_.rejoin_m) {
+  } else if (cross <= rejoin) {
     on_route = true;
     leaving_ = false;
     GuidanceEvent e;
@@ -246,8 +278,10 @@ std::vector<GuidanceEvent> Guidance::OnFix(const PositionFix& fix) {
   // --- arrival, before the rings ------------------------------------------
   // The destination is announced once, by this rather than by the arrive
   // maneuver's own at-the-junction ring: they are the same point, and saying
-  // it twice is worse than saying it once.
-  if (on_route && !arrived_ && remaining <= settings_.arrive_m) {
+  // it twice is worse than saying it once. The off-route hold does not count
+  // as being there: the end is the nearest point of the route to anyone
+  // beyond it, at any distance.
+  if (on_route && near_line && !arrived_ && remaining <= settings_.arrive_m) {
     arrived_ = true;
     GuidanceEvent e;
     e.type = GuidanceEventType::kArrived;
@@ -260,7 +294,7 @@ std::vector<GuidanceEvent> Guidance::OnFix(const PositionFix& fix) {
   // --- the rings ----------------------------------------------------------
   bool has_then = false;
   std::size_t then_index = 0;
-  if (on_route && !arrived_ && next < maneuvers_.size()) {
+  if (on_route && state_.joined && !arrived_ && next < maneuvers_.size()) {
     const double to_next = maneuvers_[next].distance_m - along;
     const double act_now_m = ActNowMeters(speed);
 
@@ -308,7 +342,7 @@ std::vector<GuidanceEvent> Guidance::OnFix(const PositionFix& fix) {
   // --- what the banner draws ----------------------------------------------
   state_.valid = true;
   state_.on_route = on_route;
-  state_.has_next = on_route && !arrived_ && next < maneuvers_.size();
+  state_.has_next = on_route && state_.joined && !arrived_ && next < maneuvers_.size();
   state_.next_index = next;
   if (state_.has_next) {
     state_.next_type = maneuvers_[next].type;
@@ -323,6 +357,7 @@ std::vector<GuidanceEvent> Guidance::OnFix(const PositionFix& fix) {
       state_.has_then ? maneuvers_[then_index].type : ManeuverType::kStraight;
   state_.along_m = along;
   state_.cross_track_m = cross;
+  state_.off_route_limit_m = limit;
   state_.remaining_m = remaining;
   state_.speed_mps = speed;
   state_.has_speed = has_speed;

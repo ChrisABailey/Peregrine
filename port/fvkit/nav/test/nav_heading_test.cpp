@@ -202,4 +202,79 @@ TEST(HeadingResolver, BoundsTheHistoryItKeeps) {
   EXPECT_FALSE(resolver.current().known);
 }
 
+// MARK: - Compass until a riding course
+
+PositionFix Moving(double lat, double lon, double speed_mps, double course = -1.0) {
+  PositionFix fix = At(lat, lon);
+  fix.speed_mps = speed_mps;
+  fix.has_speed = true;
+  if (course >= 0.0) {
+    fix.true_heading_deg = course;
+    fix.has_true_heading = true;
+  }
+  return fix;
+}
+
+TEST(HeadingResolverCompass, LeadsUntilACourseAtRidingSpeed) {
+  HeadingResolver r;
+  r.SetMinCourseSpeed(1.5);
+  r.SetCompass(200.0);
+  EXPECT_TRUE(r.current().known);
+  EXPECT_TRUE(r.current().from_compass);
+  EXPECT_DOUBLE_EQ(200.0, r.current().degrees);
+
+  // A crawl: the reported course and the derived bearing are both noise.
+  EXPECT_DOUBLE_EQ(200.0, r.Update(Moving(32.600, -80.100, 0.4, 90.0)).degrees);
+  EXPECT_DOUBLE_EQ(200.0, r.Update(Moving(32.601, -80.100, 0.4)).degrees);
+  r.SetCompass(210.0);
+  EXPECT_DOUBLE_EQ(210.0, r.current().degrees);
+
+  // Riding: the course takes over and the compass no longer moves it.
+  const ResolvedHeading riding = r.Update(Moving(32.602, -80.100, 5.0, 90.0));
+  EXPECT_DOUBLE_EQ(90.0, riding.degrees);
+  EXPECT_TRUE(riding.reported);
+  EXPECT_FALSE(riding.from_compass);
+  r.SetCompass(300.0);
+  EXPECT_DOUBLE_EQ(90.0, r.current().degrees);
+
+  // Stopped at a junction: the last riding course holds.
+  const ResolvedHeading stopped = r.Update(Moving(32.602, -80.099, 0.0, 270.0));
+  EXPECT_DOUBLE_EQ(90.0, stopped.degrees);
+  EXPECT_FALSE(stopped.from_compass);
+}
+
+TEST(HeadingResolverCompass, RestartCourseHandsBackToTheCompass) {
+  HeadingResolver r;
+  r.SetMinCourseSpeed(1.5);
+  r.SetCompass(45.0);
+  r.Update(Moving(32.600, -80.100, 5.0, 180.0));
+  EXPECT_DOUBLE_EQ(180.0, r.current().degrees);
+  r.RestartCourse();
+  EXPECT_DOUBLE_EQ(45.0, r.current().degrees);
+  EXPECT_TRUE(r.current().from_compass);
+  EXPECT_EQ(1u, r.history_size());
+}
+
+TEST(HeadingResolverCompass, DerivedCourseNeedsRidingSpeedToo) {
+  HeadingResolver r;
+  r.SetMinCourseSpeed(1.5);
+  r.SetCompass(10.0);
+  r.Update(Moving(32.600, -80.100, 0.5));
+  EXPECT_DOUBLE_EQ(10.0, r.Update(Moving(32.600, -80.099, 0.5)).degrees);
+  const ResolvedHeading east = r.Update(Moving(32.600, -80.098, 4.0));
+  EXPECT_FALSE(east.from_compass);
+  EXPECT_NEAR(90.0, east.degrees, 0.5);
+}
+
+TEST(HeadingResolverCompass, WithoutAMinimumSpeedBehaviourIsUnchanged) {
+  HeadingResolver r;
+  EXPECT_FALSE(r.current().known);
+  const ResolvedHeading h = r.Update(Moving(32.600, -80.100, 0.1, 135.0));
+  EXPECT_DOUBLE_EQ(135.0, h.degrees);
+  EXPECT_TRUE(h.reported);
+  r.Reset();
+  EXPECT_FALSE(r.current().known);
+  EXPECT_DOUBLE_EQ(0.0, r.current().degrees);
+}
+
 }  // namespace
