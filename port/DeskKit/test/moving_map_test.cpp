@@ -14,6 +14,7 @@
 
 #include "fv_desk_fake.h"
 #include "fv_desk_moving_map.h"
+#include "fv_desk_user_settings.h"
 #include "fvkit/nav/position.h"
 #include "fvkit/overlay/moving_map_overlay.h"
 #include "fvkit/settings.h"
@@ -305,6 +306,19 @@ TEST_F(MovingMapTest, TheOwnshipPanelMovesOnASeekWithALiveOwnship) {
   EXPECT_GT(desk.OwnshipPanelGeneration(), gen);
   EXPECT_EQ(desk.ownship_panel().rate_index, 3);
   EXPECT_EQ(fd_.settings().GetString("ownship.playback_rate", ""), "10");
+}
+
+TEST_F(MovingMapTest, LoadedSettingsRestoreThePlaybackRate) {
+  fv::desk::Desk& desk = fd_.desk();
+  fv::desk::UserSettings user;
+  desk.SetUserSettings(&user);
+  fd_.settings().Set("ownship.playback_rate", "10");
+  const uint64_t gen = desk.OwnshipPanelGeneration();
+  desk.SettingsLoaded();
+  EXPECT_EQ(desk.ownship_panel().rate_index, 3);
+  EXPECT_GT(desk.OwnshipPanelGeneration(), gen);
+  EXPECT_FALSE(user.dirty());  // read, not saved again as the user's choice
+  desk.SetUserSettings(nullptr);
 }
 
 TEST_F(MovingMapTest, TheTimeRowIsDisabledWithNoReplayMap) {
