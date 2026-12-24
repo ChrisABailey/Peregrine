@@ -48,6 +48,7 @@ class OptionsWindow : public Gtk::Window {
   Gtk::Widget* MakeControl(const fv::desk::HostOptionsField& f, int index);
   Gtk::Entry* MakeEntry(const std::string& key);
   void ChoosePath(const std::string& key);
+  void AskToRegenerate();
   void UpdateApply();
 
   fv::desk::DeskHost& host_;

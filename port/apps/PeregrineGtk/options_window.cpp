@@ -242,6 +242,13 @@ Gtk::Widget* OptionsWindow::MakeControl(const fv::desk::HostOptionsField& f, int
       auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
       row->append(*entry);
       row->append(*choose);
+      if (f.shipped_default) {
+        entry->set_placeholder_text("Default");
+        auto* reset = Gtk::make_managed<Gtk::Button>("Default");
+        reset->set_tooltip_text("Use the file that ships with Peregrine");
+        reset->signal_clicked().connect([this, key] { Set(key, std::string()); });
+        row->append(*reset);
+      }
       fill_[key] = [entry](const std::string& v) { entry->set_text(v); };
       return row;
     }
@@ -332,11 +339,28 @@ void OptionsWindow::RestoreDefaults() {
 bool OptionsWindow::Apply() {
   const std::string error = host_.ApplyOptions(kind_);
   UpdateApply();
-  if (error.empty()) return true;
+  if (error.empty()) {
+    if (kind_ == fv::desk::kOptionsMap && host_.TakeOsmTileFilesChange()) AskToRegenerate();
+    return true;
+  }
   auto alert = Gtk::AlertDialog::create("The options could not be saved");
   alert->set_detail(error);
   alert->show(*this);
   return false;
+}
+
+/// Asks whether to rebuild the OpenStreetMap tile sets after their tilemaker
+/// profile or config changed. Later leaves them for the next coverage scan.
+void OptionsWindow::AskToRegenerate() {
+  ChoiceDialog ask(*this, "Regenerate the OpenStreetMap tile sets now?",
+                   "Tile sets built with a different tilemaker profile or config are out of date. "
+                   "Later rebuilds them after the next coverage scan.",
+                   {"Later", "Yes"}, 1, 0);
+  if (ask.Run() != 1) return;
+  const std::string error = host_.RegenerateOsmTiles();
+  if (error.empty()) return;
+  // Waits for the answer: OK closes this window as soon as Apply returns.
+  ChoiceDialog(*this, "The tile sets were not regenerated", error, {"OK"}, 0, 0).Run();
 }
 
 void OptionsWindow::Ok() {
