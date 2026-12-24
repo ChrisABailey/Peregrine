@@ -109,6 +109,7 @@ class MapWindow : public Gtk::ApplicationWindow {
 
  private:
   void Handle(const fv::desk::HostTick& tick);
+  void AnswerRuleRequests(const fv::desk::HostTick& tick);
   void CatalogDidChange();
   void UpdateTitle();
   void UpdateJob();

@@ -22,7 +22,9 @@ constexpr char kCss[] =
     ".status-bar { background-color: @window_bg_color; border-top: 1px solid @borders;"
     " padding: 4px 10px; }"
     ".job-bar trough, .job-bar progress { min-width: 0; }"
-    ".job-cancel { min-height: 0; margin: -2px 0; padding: 0 8px; }";
+    ".job-cancel { min-height: 0; margin: -2px 0; padding: 0 8px; }"
+    ".layer-tree row { padding: 3px 8px; min-height: 22px; }"
+    ".expander { min-width: 16px; min-height: 16px; padding: 0; }";
 
 void InstallCss() {
   static bool installed = false;
@@ -281,11 +283,29 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
     PresentNotice("The Overlay Manager window is not available on Linux yet.");
   if (t.pack_builder_requested && host_->TakePackBuilderRequest())
     PresentNotice("The Build Pippin Pack window is not available on Linux yet.");
+  AnswerRuleRequests(t);
   if (t.features_changed) FeaturesDidChange();
   if (t.new_frame || t.redraw || t.status_changed || t.catalog_changed || t.job_changed)
     menus_.Refresh();
   const std::string notice = host_->TakeNotice();
   if (!notice.empty()) PresentNotice(notice);
+}
+
+/// Takes the rule menu's requests for windows this shell does not have, and says so.
+void MapWindow::AnswerRuleRequests(const fv::desk::HostTick& t) {
+  const char* what = nullptr;
+  if (t.add_rule_requested && host_->TakeAddRuleRequest()) what = "Adding a rule";
+  if (t.rule_rename_requested && host_->TakeRuleRenameRequest()) what = "Renaming a rule";
+  if (t.rule_type_requested && host_->TakeRuleTypeRequest()) what = "Changing a rule's type";
+  if (t.rule_filter_requested && host_->TakeRuleFilterRequest()) {
+    host_->CloseRuleFilter();
+    what = "Editing a rule's filter";
+  }
+  if (t.rule_style_requested && host_->TakeRuleStyleRequest()) {
+    host_->CloseRuleStyle();
+    what = "Editing a rule's style";
+  }
+  if (what) PresentNotice(std::string(what) + " is not available on Linux yet.");
 }
 
 void MapWindow::SetLayersShown(bool shown) {

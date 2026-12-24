@@ -158,7 +158,7 @@ if(FVW_BUILD_TESTS)
       FV_ANALYSIS_PGPKG="${CMAKE_BINARY_DIR}/port/sdk/examples/analysis-py/com.example.analysis.pgpkg")
     target_link_libraries(peregrine_gtk_dialogs_test PRIVATE
       peregrine_core PkgConfig::GTKMM4 GTest::gtest_main)
-    add_dependencies(peregrine_gtk_dialogs_test osm_overlay_package rangerings_pgpkg analysis_pgpkg)
+    add_dependencies(peregrine_gtk_dialogs_test osm_overlay_package coverage_overlay_package rangerings_pgpkg analysis_pgpkg)
     if(TARGET peregrine_python)
       add_dependencies(peregrine_gtk_dialogs_test peregrine_python)
     endif()
