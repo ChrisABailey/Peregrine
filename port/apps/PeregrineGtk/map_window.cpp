@@ -157,8 +157,12 @@ MapWindow::MapWindow()
   content_.append(split_);
   content_.append(status_bar_);
   set_child(content_);
+  map_menu_.set_has_arrow(false);
+  map_menu_.set_halign(Gtk::Align::START);
+  map_menu_.set_parent(content_);
   canvas_.grab_focus();
 
+  canvas_.signal_menu().connect([this](double x, double y) { return ShowMapMenu(x, y); });
   canvas_.signal_status_changed().connect([this] { RefreshStatus(); });
   canvas_.signal_error().connect([this](const std::string& e) { PresentError("Peregrine", e); });
   canvas_.signal_tick().connect([this](const fv::desk::HostTick& t) { Handle(t); });
@@ -179,6 +183,7 @@ MapWindow::~MapWindow() {
   // canvas a pointer leave, which would reach a destroyed host.
   set_visible(false);
   host_->SetRequestHandler(nullptr, nullptr);
+  map_menu_.unparent();
 }
 
 /// Copies the host's status bar text and hover tool tip into the window.
@@ -260,6 +265,8 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
   if (t.ownship_requested && host_->TakeOwnshipRequest())
     ShowPanel(ownship_, [this] { return std::make_unique<OwnshipWindow>(*host_, *this); });
   if (t.ownship_changed && ownship_ && ownship_->get_visible()) ownship_->Reload();
+  if (t.info_requested && host_->TakeItemInfoRequest())
+    ShowPanel(item_info_, [this] { return std::make_unique<ItemInfoWindow>(*host_, *this); });
   if (t.layers_requested && host_->TakeLayersRequest()) SetLayersShown(true);
   if (t.layers_hide_requested && host_->TakeLayersHideRequest()) SetLayersShown(false);
   if (t.layers_changed && layers_->get_visible()) layers_->Reload();
@@ -306,6 +313,22 @@ void MapWindow::AnswerRuleRequests(const fv::desk::HostTick& t) {
     what = "Editing a rule's style";
   }
   if (what) PresentNotice(std::string(what) + " is not available on Linux yet.");
+}
+
+bool MapWindow::ShowMapMenu(double x, double y) {
+  const int count = host_->OpenMapMenu(x, y);
+  if (count <= 0) return false;
+  std::vector<ContextMenuEntry> entries;
+  for (int i = 0; i < count; ++i)
+    entries.push_back({host_->MapMenuEntryAt(i), host_->MapMenuEntryEnabled(i), host_->MapMenuEntryChecked(i)});
+  const ContextMenu menu = BuildContextMenu(entries, [this](int i) { host_->RunMapMenuEntry(i); });
+  map_menu_.insert_action_group(ContextMenu::kActionPrefix, menu.actions);
+  map_menu_.set_menu_model(menu.model);
+  double cx = x, cy = y;
+  canvas_.translate_coordinates(content_, x, y, cx, cy);
+  map_menu_.set_pointing_to(Gdk::Rectangle(static_cast<int>(cx), static_cast<int>(cy), 1, 1));
+  map_menu_.popup();
+  return true;
 }
 
 void MapWindow::SetLayersShown(bool shown) {

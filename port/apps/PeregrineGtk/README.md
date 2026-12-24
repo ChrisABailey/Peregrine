@@ -12,7 +12,8 @@ lives in C++ under `port/`; this directory holds only the window, event
 translation, the frame blit, the menus and toolbar generated from
 DeskKit's model, and the windows that show DeskKit's dialog models: the
 questions the core asks, the options, Map Data Sources, Go To / Find, the
-layers panel, the feature-layer dialogs, the route profile and the ownship.
+layers panel, the feature-layer dialogs, Get Info, the route profile and the
+ownship.
 
 | This app | macOS app |
 |---|---|
@@ -37,6 +38,7 @@ layers panel, the feature-layer dialogs, the route profile and the ownship.
 | `new_layer_window.{h,cpp}` | `NewLayerWindow.swift` |
 | `profile_window.{h,cpp}` | `ProfileWindow.swift` |
 | `ownship_window.{h,cpp}` | `OwnshipWindow.swift` |
+| `item_info_window.{h,cpp}` | `ItemInfoWindow.swift` |
 
 ## Build and run
 
@@ -90,12 +92,13 @@ Layer Fields) and adds the Feature Layer menu.
 
 | Test | What it proves |
 |---|---|
-| `peregrine_gtk_test` (gtest) | every command in DeskKit's menu bar has one menu item and one action; shortcuts map to GTK accelerators, and a bare key (an arrow) is not one; actions follow the commands' enabled and checked state; the menus rebuild when a catalog with data opens; every icon the macOS toolbar draws has a symbolic icon; GDK keys map to the core's key codes; the frame placement is a transform every GSK renderer draws |
+| `peregrine_gtk_test` (gtest) | every command in DeskKit's menu bar has one menu item and one action; shortcuts map to GTK accelerators, and a bare key (an arrow) is not one; actions follow the commands' enabled and checked state; a context menu follows its entries' depth, separators, enabled and checked state; the menus rebuild when a catalog with data opens; every icon the macOS toolbar draws has a symbolic icon; GDK keys map to the core's key codes; the frame placement is a transform every GSK renderer draws |
 | `peregrine_gtk.dialogs` (gtest under its own Xvfb) | a choice dialog returns its button from a nested main loop, and closing it is the cancel; the save prompt's buttons map to the host's answers; a file request's filters reach the file dialog; Map Data Sources on `testdata/` creates the catalog, lists the folder, generates coverage behind the progress dialog and draws. On the rivers sample: the title names the file; the layers panel lists the stack and hides a layer; the Sources view groups a layer under its file, collapses, hides a source and opens the layer's Properties from its menu; the table filters, selects and opens the form, which refuses a bad value and applies a good one; Properties opens at Symbology for Layer Style…, classifies graduated, sets a label on the Labels tab and applies; at Fields for Layer Fields…, adds a field and asks before dropping one; the General tab refuses a scale range that never draws, then renames the layer and sets its range; the Display tab sets opacity and a hyperlink field and the Selection tab refuses a bad width, then applies its own colour; the Definition Query tab builds a clause, verifies it, and splits a typed expression into clauses; Style This Feature… takes the style tabs away and Layer Style… takes them back; Go To / Find lists results under group headings, steps the selection over a heading and goes to a coordinate on Enter; New Layer creates and opens a GeoPackage; the options window marks its model dirty and discards it on close; the profile window shows its message without a route; every mapped icon is in the icon theme |
 | `peregrine_gtk.dialogs`, `PackagesTest` | the shipped packages load; the C example's SVG art is on its toolbar buttons and layer row; Return finishes and Escape cancels a path in the Python example (skipped without the Python bridge); art that does not read falls back to the label |
 | `peregrine_gtk.dialogs`, `CoverageTreeTest` | the map coverage package over a catalog of the sample GeoTIFF and DTED: its tree is listed, a series off makes its map type mixed and a click shows both, a hidden series no longer answers the hover tool tip, and folding, selection and scrolling survive a reload; skips without the Python bridge |
 | `peregrine_gtk.dialogs`, `WebLayersWindowTest` | over a fake service, without the network: Add Web Layer lists the layers, adds the ticked one and remembers the service; errors show in the status line; closing stops a listing |
 | `peregrine_gtk.dialogs`, `OwnshipWindowTest` | over a GPX replay: the Ownship window's time row seeks, plays at 10× and pauses, filling it neither seeks nor sets the speed, and it is off without a replay; the Moving Map Feed dialog switches a map to NMEA over UDP and a sentence sent to its port moves the ship |
+| `peregrine_gtk.dialogs`, `MapInfoWindowTest` | a right click on the empty map opens no menu; on the Kiawah tiles it offers OpenStreetMap Info…, whose sheet starts with the location, names the tile set and scrolls, and a second one reloads the same window from the top; over the C example's range rings Get Info is a submenu with one entry per source; a DTED frame shows its section |
 | `peregrine_gtk.shot_empty_catalog` | `--shot` writes a PNG and the status line reports the empty catalog |
 | `peregrine_gtk.dialogs`, `OsmTilesWindowTest` | with a script standing in for tilemaker: a tile build shows in the status bar without a dialog or a taller bar, the map still moves, and Cancel leaves no file; Default empties the tile profile; applying another profile asks, Later builds nothing and Yes starts the build |
 | `peregrine_gtk.first_launch` | with empty user directories and no options, the app makes the default catalog and draws the world, and opens it again on the second launch; `installed_shot` repeats it on the installed copy |
@@ -222,7 +225,7 @@ calls (`MapCanvas::SetHeld`) and keeps painting the last frame.
 Each window is shown when the host's tick asks for it (`options_requested`,
 `layers_requested`, `form_requested`, `table_requested`, `style_requested`,
 `fields_requested`, `new_layer_requested`, `profile_requested`, `web_requested`,
-`properties_requested`, `find_requested`, `ownship_requested`), is created
+`properties_requested`, `find_requested`, `ownship_requested`, `info_requested`), is created
 the first time and reloaded after, and hides rather than closes. Closing one
 closes its model in the host (`CloseFeatureForm`, `CloseOptions`…), so the
 next request starts afresh; `features_changed` hides a dialog whose model the
@@ -302,6 +305,12 @@ a control re-reads the model after each edit.
   is off unless a replay is open. A speed set in a settings file that the list
   does not offer shows as an extra row.
 
+- **Get Info** (`ItemInfoWindow`): the sheet the map menu's Get Info entry asked
+  for (`ItemInfoSection`, `ItemInfoKey`, `ItemInfoValue`), a heading per section
+  over dim keys and selectable values. The window scrolls and keeps its size,
+  since a sheet over a dense spot has hundreds of rows; the next Get Info
+  reloads it. The Properties *Source* sheet uses the same layout (`FillSheet`).
+
 The application log starts after the settings load, in
 `$XDG_STATE_HOME/peregrine` (`~/.local/state/peregrine` by default, from
 `fv::DefaultLogDirectory`).
@@ -318,6 +327,12 @@ selection) and the click count (2 for the second press of a double-click,
 within the desktop's double-click time and distance); a key goes to the
 editor first, as a Win32 virtual-key code (`KeyCode`). Holding the space bar
 makes a press pan the map whatever is edited, with a grab cursor.
+
+A right click, or a long press on a touch screen, opens the core's menu for what
+is there (`DeskHost::OpenMapMenu`): the commands of each overlay under the point,
+then Get Info for each source with something there, as one item or a submenu.
+With nothing there no menu opens. The menu is built at the click, when the core
+captures every sheet.
 
 The status bar is in three thirds: feedback from the map and the edited
 overlay on the left, scale and series in the centre, position and terrain
@@ -341,6 +356,11 @@ from `fv::desk::DefaultUserSettingsPath()`).
 - The frame is placed with a `GskTransform` built as translate · rotate ·
   skew · scale. GSK's cairo renderer draws a transform made from a general
   `graphene_matrix_t` as a pink fill.
+- Events over a popover bubble to the widget it is parented to, in the popover's
+  coordinates. The map's context menu is therefore parented to the window's
+  content rather than to the map, which would take them for hovers and presses.
+- A `GAction` has one enabled and one checked state, so each entry of a context
+  menu has an action of its own (`BuildContextMenu`).
 - `--shot` draws the content through the window (`gtk_widget_snapshot_child`)
   and renders it with the window's renderer. A `GtkWidgetPaintable` would hold
   only the last painted frame, which is empty on the first one.

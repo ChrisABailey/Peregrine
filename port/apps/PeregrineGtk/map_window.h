@@ -20,6 +20,7 @@
 #include "feature_form_window.h"
 #include "find_window.h"
 #include "fv_desk_host.h"
+#include "item_info_window.h"
 #include "properties_window.h"
 #include "layer_style_window.h"
 #include "layers_panel.h"
@@ -67,6 +68,11 @@ class MapWindow : public Gtk::ApplicationWindow {
   void UpdateMenus();
   /// Help ▸ Show Log: opens today's log file in the default viewer.
   void ShowLog();
+  /// Opens the core's context menu for what is under the map's point (x, y).
+  /// False, opening nothing, when it has no entries.
+  bool ShowMapMenu(double x, double y);
+  /// The map's context menu, with the model of the last one opened.
+  Gtk::PopoverMenu& map_menu() { return map_menu_; }
   /// Brings up the Map Data Sources window, reusing it when it is showing.
   void ShowDataSources();
   /// Brings up Go To / Find with its field ready to type over, reusing the window.
@@ -93,6 +99,7 @@ class MapWindow : public Gtk::ApplicationWindow {
   NewLayerWindow* new_layer_window() { return new_layer_.get(); }
   ProfileWindow* profile_window() { return profile_.get(); }
   OwnshipWindow* ownship_window() { return ownship_.get(); }
+  ItemInfoWindow* item_info_window() { return item_info_.get(); }
   /// The options window of `kind` (a `fv::desk::HostOptionsKind`), or null.
   OptionsWindow* options_window(int kind) { return options_.at(static_cast<size_t>(kind)).get(); }
   /// The progress dialog of a running job, or null.
@@ -135,6 +142,10 @@ class MapWindow : public Gtk::ApplicationWindow {
   std::vector<std::string> accelerated_actions_;
   Gtk::Box content_{Gtk::Orientation::VERTICAL};
   Gtk::PopoverMenuBar menu_bar_;
+  /// Parented beside the map, not to it: events over a popover bubble to its
+  /// parent, and the map would take them for its own. Submenus are nested, since
+  /// the sliding kind moves the keyboard focus to the menu bar.
+  Gtk::PopoverMenu map_menu_{Glib::RefPtr<Gio::MenuModel>(), Gtk::PopoverMenu::Flags::NESTED};
   Gtk::Paned split_{Gtk::Orientation::HORIZONTAL};
   Gtk::Box status_bar_{Gtk::Orientation::HORIZONTAL, 16};
   Gtk::Box status_left_{Gtk::Orientation::HORIZONTAL, 16};
@@ -164,6 +175,7 @@ class MapWindow : public Gtk::ApplicationWindow {
   std::unique_ptr<NewLayerWindow> new_layer_;
   std::unique_ptr<ProfileWindow> profile_;
   std::unique_ptr<OwnshipWindow> ownship_;
+  std::unique_ptr<ItemInfoWindow> item_info_;
   /// By `fv::desk::HostOptionsKind`.
   std::array<std::unique_ptr<OptionsWindow>, 3> options_;
 };
