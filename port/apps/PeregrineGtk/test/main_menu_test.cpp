@@ -213,6 +213,55 @@ TEST_F(MainMenuTest, BareKeysAreLeftToTheMapWidget) {
   EXPECT_TRUE(undo);
 }
 
+ContextMenuEntry Entry(fv::desk::HostMenuKind kind, int depth, const std::string& label,
+                       bool enabled = true, bool checked = false) {
+  ContextMenuEntry e;
+  e.entry.kind = kind;
+  e.entry.depth = depth;
+  e.entry.label = label;
+  e.enabled = enabled;
+  e.checked = checked;
+  return e;
+}
+
+/// `model` as text: sections in brackets, a submenu's content after its label.
+std::string Outline(const Glib::RefPtr<Gio::MenuModel>& model) {
+  std::string out;
+  for (int i = 0; i < model->get_n_items(); ++i) {
+    const Glib::VariantBase label =
+        model->get_item_attribute(i, Gio::MenuModel::Attribute::LABEL, Glib::VARIANT_TYPE_STRING);
+    if (label) out += Glib::VariantBase::cast_dynamic<Glib::Variant<Glib::ustring>>(label).get().raw() + ";";
+    if (auto s = model->get_item_link(i, Gio::MenuModel::Link::SECTION)) out += "[" + Outline(s) + "]";
+    if (auto s = model->get_item_link(i, Gio::MenuModel::Link::SUBMENU)) out += "{" + Outline(s) + "}";
+  }
+  return out;
+}
+
+TEST(ContextMenu, FollowsDepthAndSeparators) {
+  using namespace fv::desk;
+  Gio::init();
+  std::vector<int> ran;
+  const ContextMenu menu = BuildContextMenu(
+      {Entry(kMenuSeparator, 0, ""), Entry(kMenuCommand, 0, "Edit a_b"), Entry(kMenuSeparator, 0, ""),
+       Entry(kMenuSeparator, 0, ""), Entry(kMenuSubmenu, 0, "Get Info"), Entry(kMenuCommand, 1, "Ring"),
+       Entry(kMenuCommand, 1, "Off", false), Entry(kMenuCommand, 0, "Locked", true, true),
+       Entry(kMenuSeparator, 0, "")},
+      [&](int i) { ran.push_back(i); });
+  EXPECT_EQ(Outline(menu.model), "[Edit a__b;][Get Info;{[Ring;Off;]}Locked;]");
+  auto action = [&](int i) {
+    return std::dynamic_pointer_cast<Gio::SimpleAction>(
+        menu.actions->lookup_action("entry-" + std::to_string(i)));
+  };
+  ASSERT_TRUE(action(5) && action(6) && action(7));
+  EXPECT_FALSE(action(6)->get_enabled());
+  bool checked = false;
+  action(7)->get_state(checked);
+  EXPECT_TRUE(checked);
+  action(5)->activate();
+  action(6)->activate();
+  EXPECT_EQ(ran, std::vector<int>{5});
+}
+
 TEST(IconNames, CoverTheMacToolbarsIcons) {
   // Toolbar.swift's table: every DeskKit icon the mac app draws.
   for (const char* icon :

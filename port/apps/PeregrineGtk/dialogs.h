@@ -50,6 +50,17 @@ void SetChoices(Gtk::DropDown& drop_down, const std::vector<std::string>& items,
 /// The selected item of a drop-down as an index, -1 when none.
 int SelectedIndex(const Gtk::DropDown& drop_down);
 
+/// One row of a read-only sheet of properties.
+struct SheetRow {
+  std::string section;
+  std::string key;
+  std::string value;
+};
+
+/// Replaces `grid`'s content with `rows` in two columns: a heading across both
+/// wherever the section changes, dim keys, and wrapping, selectable values.
+void FillSheet(Gtk::Grid& grid, const std::vector<SheetRow>& rows);
+
 /// A colour from 0xRRGGBBAA, as `DeskHost` passes colours.
 Gdk::RGBA ToRgba(uint32_t rgba);
 /// The colour as 0xRRGGBBAA.

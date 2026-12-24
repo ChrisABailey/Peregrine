@@ -37,6 +37,9 @@ class MapCanvas : public Gtk::Widget {
   sigc::signal<void(const std::string&)>& signal_error() { return error_; }
   /// Emitted with every tick, after the frame is shown.
   sigc::signal<void(const fv::desk::HostTick&)>& signal_tick() { return tick_; }
+  /// Emitted when the context menu is asked for at (x, y); the handler returns
+  /// whether it opened one.
+  sigc::signal<bool(double, double)>& signal_menu() { return menu_; }
 
   /// Renders the current view, waits for the frame and shows it.
   void RenderNow();
@@ -90,6 +93,7 @@ class MapCanvas : public Gtk::Widget {
   sigc::signal<void()> status_changed_;
   sigc::signal<void(const std::string&)> error_;
   sigc::signal<void(const fv::desk::HostTick&)> tick_;
+  sigc::signal<bool(double, double)> menu_;
 };
 
 }  // namespace peregrine

@@ -383,6 +383,34 @@ int SelectedIndex(const Gtk::DropDown& drop_down) {
   return k == GTK_INVALID_LIST_POSITION ? -1 : static_cast<int>(k);
 }
 
+void FillSheet(Gtk::Grid& grid, const std::vector<SheetRow>& rows) {
+  while (Gtk::Widget* child = grid.get_first_child()) grid.remove(*child);
+  const std::string* section = nullptr;
+  int line = 0;
+  for (const SheetRow& row : rows) {
+    if (section == nullptr || row.section != *section) {
+      section = &row.section;
+      auto* heading = Gtk::make_managed<Gtk::Label>(row.section);
+      heading->set_xalign(0);
+      heading->add_css_class("heading");
+      if (line > 0) heading->set_margin_top(10);
+      grid.attach(*heading, 0, line++, 2, 1);
+    }
+    auto* key = Gtk::make_managed<Gtk::Label>(row.key);
+    key->set_xalign(1);
+    key->set_valign(Gtk::Align::START);
+    key->add_css_class("dim-label");
+    auto* value = Gtk::make_managed<Gtk::Label>(row.value);
+    value->set_xalign(0);
+    value->set_hexpand(true);
+    value->set_wrap(true);
+    value->set_wrap_mode(Pango::WrapMode::WORD_CHAR);
+    value->set_selectable(true);
+    grid.attach(*key, 0, line);
+    grid.attach(*value, 1, line++);
+  }
+}
+
 Gdk::RGBA ToRgba(uint32_t rgba) {
   Gdk::RGBA c;
   c.set_rgba(((rgba >> 24) & 0xff) / 255.0, ((rgba >> 16) & 0xff) / 255.0,

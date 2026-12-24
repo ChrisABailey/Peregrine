@@ -280,4 +280,44 @@ void CommandMenus::Refresh() {
   }
 }
 
+ContextMenu BuildContextMenu(const std::vector<ContextMenuEntry>& entries, std::function<void(int)> run) {
+  /// An open menu and its last section, null until that section has an item,
+  /// so no menu starts, ends or doubles a rule.
+  struct Level {
+    Glib::RefPtr<Gio::Menu> menu;
+    Glib::RefPtr<Gio::Menu> section;
+  };
+  ContextMenu out{Gio::Menu::create(), Gio::SimpleActionGroup::create()};
+  std::vector<Level> levels{{out.model, {}}};
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const fv::desk::HostMenuEntry& e = entries[i].entry;
+    if (e.depth < 0 || e.depth >= static_cast<int>(levels.size())) continue;
+    levels.resize(static_cast<size_t>(e.depth) + 1);
+    Level& level = levels.back();
+    if (e.kind == fv::desk::kMenuSeparator) {
+      level.section.reset();
+      continue;
+    }
+    if (!level.section) {
+      level.section = Gio::Menu::create();
+      level.menu->append_section(level.section);
+    }
+    if (e.kind == fv::desk::kMenuSubmenu) {
+      auto sub = Gio::Menu::create();
+      level.section->append_submenu(MenuLabel(e.label), sub);
+      levels.push_back({sub, {}});
+      continue;
+    }
+    const std::string name = "entry-" + std::to_string(i);
+    auto action = entries[i].checked ? Gio::SimpleAction::create_bool(name, true)
+                                     : Gio::SimpleAction::create(name);
+    action->set_enabled(entries[i].enabled);
+    action->signal_activate().connect(
+        [run, i](const Glib::VariantBase&) { run(static_cast<int>(i)); });
+    out.actions->add_action(action);
+    level.section->append(MenuLabel(e.label), std::string(ContextMenu::kActionPrefix) + "." + name);
+  }
+  return out;
+}
+
 }  // namespace peregrine

@@ -96,4 +96,25 @@ class CommandMenus {
   bool built_ = false;
 };
 
+/// One entry of a context menu whose entries have no command id.
+struct ContextMenuEntry {
+  fv::desk::HostMenuEntry entry;
+  bool enabled = true;
+  bool checked = false;
+};
+
+/// A context menu's model and the actions its items name.
+struct ContextMenu {
+  /// The prefix a widget inserts `actions` under.
+  static constexpr const char* kActionPrefix = "context";
+
+  Glib::RefPtr<Gio::Menu> model;
+  Glib::RefPtr<Gio::SimpleActionGroup> actions;
+};
+
+/// The menu of `entries`, flattened in preorder with a submenu's entries at
+/// `depth + 1`; separators divide sections. Item `i` calls `run(i)` through an
+/// action of its own, since an action holds one enabled and one checked state.
+ContextMenu BuildContextMenu(const std::vector<ContextMenuEntry>& entries, std::function<void(int)> run);
+
 }  // namespace peregrine

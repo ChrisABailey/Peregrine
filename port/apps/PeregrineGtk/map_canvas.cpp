@@ -207,6 +207,21 @@ void MapCanvas::InstallControllers() {
   });
   add_controller(drag);
 
+  auto right_click = Gtk::GestureClick::create();
+  right_click->set_button(GDK_BUTTON_SECONDARY);
+  right_click->signal_pressed().connect([this](int, double x, double y) {
+    if (!held_) menu_.emit(x, y);
+  });
+  add_controller(right_click);
+
+  // Touch has no right button. Claiming the touch ends the drag it began.
+  auto long_press = Gtk::GestureLongPress::create();
+  long_press->set_touch_only(true);
+  long_press->signal_pressed().connect([this, press = long_press.get()](double x, double y) {
+    if (!held_ && menu_.emit(x, y)) press->set_state(Gtk::EventSequenceState::CLAIMED);
+  });
+  add_controller(long_press);
+
   scroll_ = Gtk::EventControllerScroll::create();
   scroll_->set_flags(Gtk::EventControllerScroll::Flags::BOTH_AXES);
   scroll_->signal_scroll().connect(sigc::mem_fun(*this, &MapCanvas::OnScroll), false);

@@ -337,31 +337,10 @@ int PropertiesWindow::current_tab() const {
 
 void PropertiesWindow::ReloadSource() {
   set_title(host_.LayerPropertiesTitle());
-  while (Gtk::Widget* child = grid_.get_first_child()) grid_.remove(*child);
-  std::string section;
-  int line = 0;
-  for (int i = 0; i < host_.LayerPropertyCount(); ++i) {
-    if (i == 0 || host_.LayerPropertySection(i) != section) {
-      section = host_.LayerPropertySection(i);
-      auto* heading = Gtk::make_managed<Gtk::Label>(section);
-      heading->set_xalign(0);
-      heading->add_css_class("heading");
-      if (line > 0) heading->set_margin_top(10);
-      grid_.attach(*heading, 0, line++, 2, 1);
-    }
-    auto* key = Gtk::make_managed<Gtk::Label>(host_.LayerPropertyKey(i));
-    key->set_xalign(1);
-    key->set_valign(Gtk::Align::START);
-    key->add_css_class("dim-label");
-    auto* value = Gtk::make_managed<Gtk::Label>(host_.LayerPropertyValue(i));
-    value->set_xalign(0);
-    value->set_hexpand(true);
-    value->set_wrap(true);
-    value->set_wrap_mode(Pango::WrapMode::WORD_CHAR);
-    value->set_selectable(true);
-    grid_.attach(*key, 0, line);
-    grid_.attach(*value, 1, line++);
-  }
+  std::vector<SheetRow> rows;
+  for (int i = 0; i < host_.LayerPropertyCount(); ++i)
+    rows.push_back({host_.LayerPropertySection(i), host_.LayerPropertyKey(i), host_.LayerPropertyValue(i)});
+  FillSheet(grid_, rows);
 }
 
 void PropertiesWindow::ReloadGeneral() {
