@@ -5,6 +5,7 @@
 
 #include "layers_panel.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -14,6 +15,14 @@
 namespace peregrine {
 
 namespace {
+
+/// Indents of the rows under a source, in pixels: a layer, and the rules and
+/// top sublayers under it. A row's expander takes `kExpanderWidth` of its indent.
+constexpr int kLayerIndent = 36;
+constexpr int kChildIndent = 52;
+constexpr int kSublayerStep = 16;
+constexpr int kExpanderWidth = 20;  // the 16 px button and the space after it
+constexpr int kRowSpacing = 4;
 
 /// A drag payload carrying `value`, a row or entry index.
 Glib::RefPtr<Gdk::ContentProvider> IntPayload(int value) {
@@ -44,6 +53,13 @@ int DropSlot(Gtk::ListBox& list, double y, int count) {
   return slot;
 }
 
+/// A dimmed label after a row's name.
+Gtk::Label* DimLabel(const std::string& text) {
+  auto* label = Gtk::make_managed<Gtk::Label>(text);
+  label->add_css_class("dim-label");
+  return label;
+}
+
 void SetMargins(Gtk::Widget& w, int margin) {
   w.set_margin_top(margin);
   w.set_margin_bottom(margin);
@@ -60,7 +76,7 @@ LayersPanel::LayersPanel(fv::desk::DeskHost& host, std::function<void(const std:
   // Layers: the drawing order. A row dropped on another lands above it, or
   // below it in its lower half.
   list_.set_selection_mode(Gtk::SelectionMode::SINGLE);
-  list_.add_css_class("rich-list");
+  list_.add_css_class("layer-tree");
   list_.signal_selected_rows_changed().connect([this] { OnSelected(); });
   scroll_.set_child(list_);
   scroll_.set_has_frame(true);
@@ -78,9 +94,10 @@ LayersPanel::LayersPanel(fv::desk::DeskHost& host, std::function<void(const std:
       false);
   list_.add_controller(drop);
 
-  // Sources: a source dropped on a source, or a layer on a layer of its own source.
+  // Sources: a source dropped on a source, a layer on a layer of its own source,
+  // or a rule on a rule of its own layer.
   sources_.set_selection_mode(Gtk::SelectionMode::SINGLE);
-  sources_.add_css_class("rich-list");
+  sources_.add_css_class("layer-tree");
   sources_.signal_selected_rows_changed().connect([this] { OnSourceSelected(); });
   sources_scroll_.set_child(sources_);
   sources_scroll_.set_has_frame(true);
@@ -155,7 +172,7 @@ void LayersPanel::ReloadLayers() {
   const int count = host_.LayerCount();
   int current = -1;
   for (int i = 0; i < count; ++i) {
-    list_.append(*MakeLayerRow(i, false, i));
+    list_.append(*MakeLayerRow(i, i));
     if (host_.LayerCurrent(i)) current = i;
   }
   if (current >= 0) list_.select_row(*list_.get_row_at_index(current));
@@ -165,29 +182,60 @@ void LayersPanel::ReloadLayers() {
 void LayersPanel::ReloadSources() {
   while (Gtk::Widget* row = sources_.get_first_child()) sources_.remove(*row);
   entries_.clear();
-  int keep = -1, current = -1;
   for (int s = 0; s < host_.SourceCount(); ++s) {
     const std::string key = SourceKey(s);
-    const int at = static_cast<int>(entries_.size());
-    entries_.push_back({s, -1, -1});
-    sources_.append(*MakeSourceRow(s, at));
-    if (key == selected_.source && selected_.index < 0) keep = at;
-    if (collapsed_.count(key)) {
-      if (host_.SourceCurrent(s)) current = at;
-      continue;
+    entries_.push_back({s, -1, -1, -1, -1, key});
+    sources_.append(*MakeSourceRow(s, static_cast<int>(entries_.size()) - 1));
+    if (collapsed_.count(key)) continue;
+    for (int i = 0; i < host_.SourceLayerCount(s); ++i)
+      AddLayerEntries({s, host_.SourceLayerRow(s, i), i, -1, -1, key + "|" + std::to_string(i)});
+  }
+
+  // The kept row, else the layer it was under, else the current rule, layer or source.
+  int keep = -1, keep_layer = -1, current = -1;
+  const int current_rule = host_.CurrentRule();
+  for (int at = 0; at < static_cast<int>(entries_.size()); ++at) {
+    const Entry& e = entries_[at];
+    if (SourceKey(e.source) == selected_.source && e.index == selected_.index) {
+      if (e.rule < 0 && e.sub < 0) keep_layer = at;
+      if (e.rule == selected_.rule && (e.sub < 0 ? selected_.sub.empty() : e.key == selected_.sub)) keep = at;
     }
-    for (int i = 0; i < host_.SourceLayerCount(s); ++i) {
-      const int row = host_.SourceLayerRow(s, i);
-      const int entry = static_cast<int>(entries_.size());
-      entries_.push_back({s, row, i});
-      sources_.append(*MakeLayerRow(row, true, entry));
-      if (key == selected_.source && selected_.index == i) keep = entry;
-      if (host_.LayerCurrent(row)) current = entry;
+    if (e.layer < 0) {
+      if (host_.SourceCurrent(e.source) && collapsed_.count(e.key)) current = at;
+    } else if (e.sub < 0 && host_.LayerCurrent(e.layer) && (e.rule < 0 || e.rule == current_rule)) {
+      current = at;
     }
   }
-  const int select = keep >= 0 ? keep : current;
+  const int select = keep >= 0 ? keep : keep_layer >= 0 ? keep_layer : current;
   if (select >= 0) sources_.select_row(*sources_.get_row_at_index(select));
   else sources_.unselect_all();
+}
+
+/// Lists a layer in the Sources view and, unless collapsed, its rules and then
+/// its sublayer tree. `layer` is the layer's own entry.
+void LayersPanel::AddLayerEntries(const Entry& layer) {
+  const int row = layer.layer;
+  const int rules = host_.RuleCount(row), subs = host_.SublayerCount(row);
+  entries_.push_back(layer);
+  sources_.append(*MakeLayerRow(row, static_cast<int>(entries_.size()) - 1, &layer.key));
+  if (rules + subs == 0 || collapsed_.count(layer.key)) return;
+  for (int r = 0; r < rules; ++r) {
+    entries_.push_back({layer.source, row, layer.index, r, -1, std::string()});
+    sources_.append(*MakeRuleRow(row, r, static_cast<int>(entries_.size()) - 1));
+  }
+  // Depth first: a row's key is its label path, and the rows under a collapsed one are skipped.
+  std::vector<std::string> path;
+  int hidden_below = -1;
+  for (int i = 0; i < subs; ++i) {
+    const int depth = std::clamp(host_.SublayerDepth(row, i), 0, static_cast<int>(path.size()));
+    path.resize(static_cast<size_t>(depth));
+    const std::string key = (path.empty() ? layer.key + "|sub" : path.back()) + "|" + host_.SublayerLabel(row, i);
+    path.push_back(key);
+    if (hidden_below >= 0 && depth > hidden_below) continue;
+    hidden_below = collapsed_.count(key) ? depth : -1;
+    entries_.push_back({layer.source, row, layer.index, -1, i, key});
+    sources_.append(*MakeSublayerRow(row, i, key));
+  }
 }
 
 std::string LayersPanel::SourceKey(int source) const {
@@ -200,12 +248,25 @@ std::pair<int, int> LayersPanel::SourceEntry(int index) const {
   return {entries_[index].source, entries_[index].layer};
 }
 
+int LayersPanel::RuleEntry(int index) const {
+  return index < 0 || index >= static_cast<int>(entries_.size()) ? -1 : entries_[index].rule;
+}
+
+int LayersPanel::SublayerEntry(int index) const {
+  return index < 0 || index >= static_cast<int>(entries_.size()) ? -1 : entries_[index].sub;
+}
+
 /// One layer: visibility, icon and name (bold when current, a bullet when
-/// unsaved), and an opacity slider where the layer has one. Indented under
-/// its source in the Sources view.
-Gtk::Widget* LayersPanel::MakeLayerRow(int row, bool indented, int drag_value) {
-  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-  if (indented) box->set_margin_start(28);
+/// unsaved), and an opacity slider where the layer has one. In the Sources view
+/// `key` is the layer's disclosure key: the row is indented under its source,
+/// with an expander when it has rules or sublayers.
+Gtk::Widget* LayersPanel::MakeLayerRow(int row, int drag_value, const std::string* key) {
+  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, kRowSpacing);
+  if (key) {
+    const bool expands = host_.RuleCount(row) + host_.SublayerCount(row) > 0;
+    box->set_margin_start(expands ? kLayerIndent - kExpanderWidth : kLayerIndent);
+    if (expands) box->append(*MakeExpander(*key, "rules and sublayers"));
+  }
   auto* visible = Gtk::make_managed<Gtk::CheckButton>();
   visible->set_active(host_.LayerVisible(row));
   visible->set_tooltip_text("Show or hide");
@@ -247,19 +308,9 @@ Gtk::Widget* LayersPanel::MakeLayerRow(int row, bool indented, int drag_value) {
 /// One source: an expander, a check box that is mixed while only some of its
 /// layers are shown, its icon and its name.
 Gtk::Widget* LayersPanel::MakeSourceRow(int source, int drag_value) {
-  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, kRowSpacing);
   const std::string key = SourceKey(source);
-  const bool expanded = collapsed_.count(key) == 0;
-  auto* expander = Gtk::make_managed<Gtk::Button>();
-  expander->set_icon_name(expanded ? "pan-down-symbolic" : "pan-end-symbolic");
-  expander->add_css_class("flat");
-  expander->set_tooltip_text(expanded ? "Hide layers" : "Show layers");
-  expander->signal_clicked().connect([this, source, expanded] {
-    // Tracked, so a window destroyed before the idle runs is not touched.
-    Glib::signal_idle().connect_once(
-        sigc::track_obj([this, source, expanded] { SetExpanded(source, !expanded); }, *this));
-  });
-  box->append(*expander);
+  box->append(*MakeExpander(key, "layers"));
 
   auto* visible = Gtk::make_managed<Gtk::CheckButton>();
   const int shown = host_.SourceShown(source);
@@ -282,21 +333,113 @@ Gtk::Widget* LayersPanel::MakeSourceRow(int source, int drag_value) {
   name->set_tooltip_text(path.empty() ? host_.SourceTypeName(source) : path);
   box->append(*name);
   const int layers = host_.SourceLayerCount(source);
-  if (layers > 1) {
-    auto* count = Gtk::make_managed<Gtk::Label>(std::to_string(layers) + " layers");
-    count->add_css_class("dim-label");
-    box->append(*count);
-  }
+  if (layers > 1) box->append(*DimLabel(std::to_string(layers) + " layers"));
   AddDrag(*box, drag_value);
   return box;
 }
 
-void LayersPanel::SetExpanded(int source, bool expanded) {
-  const std::string key = SourceKey(source);
-  if (expanded) collapsed_.erase(key);
-  else collapsed_.insert(key);
-  // A hidden layer's selection moves to its source.
-  if (!expanded && selected_.source == key) selected_.index = -1;
+/// A style rule: its check box, its name (bold when current) with its filter
+/// as the tool tip, and its type.
+Gtk::Widget* LayersPanel::MakeRuleRow(int row, int rule, int drag_value) {
+  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, kRowSpacing);
+  box->set_margin_start(kChildIndent);
+  auto* visible = Gtk::make_managed<Gtk::CheckButton>();
+  visible->set_active(host_.RuleShown(row, rule));
+  visible->set_tooltip_text("Show or hide this rule");
+  visible->signal_toggled().connect([this, row, rule, visible] {
+    if (!host_.SetRuleShown(row, rule, visible->get_active()).empty()) error_bell();
+    Glib::signal_idle().connect_once(sigc::mem_fun(*this, &LayersPanel::Reload));
+  });
+  box->append(*visible);
+
+  const std::string filter = host_.RuleFilter(row, rule);
+  auto* name = Gtk::make_managed<Gtk::Label>(host_.RuleName(row, rule));
+  name->set_xalign(0);
+  name->set_ellipsize(Pango::EllipsizeMode::END);
+  name->set_hexpand(true);
+  name->set_tooltip_text(filter.empty() ? "Every feature" : filter);
+  if (host_.LayerCurrent(row) && host_.CurrentRule() == rule) name->add_css_class("heading");
+  box->append(*name);
+  box->append(*DimLabel(host_.RuleType(row, rule) + (filter.empty() ? "" : " • filtered")));
+  AddDrag(*box, drag_value);
+  return box;
+}
+
+/// A row of a layer's sublayer tree, indented by its depth: an expander when
+/// rows are under it, a check box that is mixed while only some of them show,
+/// its label and its detail.
+Gtk::Widget* LayersPanel::MakeSublayerRow(int row, int sub, const std::string& key) {
+  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, kRowSpacing);
+  const bool parent = host_.SublayerHasChildren(row, sub);
+  const int indent = kChildIndent + kSublayerStep * host_.SublayerDepth(row, sub);
+  box->set_margin_start(parent ? indent - kExpanderWidth : indent);
+  if (parent) box->append(*MakeExpander(key, "sublayers"));
+
+  auto* visible = Gtk::make_managed<Gtk::CheckButton>();
+  const int shown = host_.SublayerShown(row, sub);
+  visible->set_active(shown == 2);
+  visible->set_inconsistent(shown == 1);
+  visible->set_tooltip_text(parent ? "Show or hide everything under this row" : "Show or hide");
+  // A mixed or hidden row shows everything under it.
+  visible->signal_toggled().connect([this, row, sub, shown] {
+    if (!host_.SetSublayerShown(row, sub, shown != 2).empty()) error_bell();
+    Glib::signal_idle().connect_once(sigc::mem_fun(*this, &LayersPanel::Reload));
+  });
+  box->append(*visible);
+
+  const std::string label = host_.SublayerLabel(row, sub), detail = host_.SublayerDetail(row, sub);
+  auto* name = Gtk::make_managed<Gtk::Label>(label);
+  name->set_xalign(0);
+  name->set_ellipsize(Pango::EllipsizeMode::END);
+  name->set_hexpand(true);
+  name->set_tooltip_text(label);
+  box->append(*name);
+  if (!detail.empty()) box->append(*DimLabel(detail));
+  return box;
+}
+
+/// The disclosure button of the row named `key`; `what` is under it.
+Gtk::Widget* LayersPanel::MakeExpander(const std::string& key, const char* what) {
+  const bool expanded = collapsed_.count(key) == 0;
+  auto* expander = Gtk::make_managed<Gtk::Button>();
+  expander->set_icon_name(expanded ? "pan-down-symbolic" : "pan-end-symbolic");
+  expander->add_css_class("flat");
+  expander->add_css_class("expander");
+  expander->set_valign(Gtk::Align::CENTER);
+  expander->set_tooltip_text(std::string(expanded ? "Hide " : "Show ") + what);
+  expander->signal_clicked().connect([this, key, expanded] {
+    // Tracked, so a window destroyed before the idle runs is not touched.
+    Glib::signal_idle().connect_once(
+        sigc::track_obj([this, key, expanded] { SetKeyExpanded(key, !expanded); }, *this));
+  });
+  return expander;
+}
+
+void LayersPanel::SetExpanded(int source, bool expanded) { SetKeyExpanded(SourceKey(source), expanded); }
+
+void LayersPanel::SetRowExpanded(int index, bool expanded) {
+  if (index < 0 || index >= static_cast<int>(entries_.size())) return;
+  const Entry& e = entries_[index];
+  if (!e.key.empty()) SetKeyExpanded(std::string(e.key), expanded);
+}
+
+/// Remembers the disclosure state of the row named `key` and reloads. A
+/// selection hidden by it moves to that row.
+void LayersPanel::SetKeyExpanded(const std::string& key, bool expanded) {
+  if (expanded) {
+    collapsed_.erase(key);
+  } else {
+    collapsed_.insert(key);
+    for (const Entry& e : entries_) {
+      if (e.key != key) continue;
+      const bool in_source = selected_.source == SourceKey(e.source);
+      const bool in_layer = in_source && selected_.index == e.index;
+      if (e.layer < 0 ? in_source
+                      : e.sub < 0 ? in_layer : in_layer && selected_.sub.rfind(key + "|", 0) == 0)
+        selected_ = {SourceKey(e.source), e.index, -1, e.sub < 0 ? std::string() : key};
+      break;
+    }
+  }
   Reload();
 }
 
@@ -308,7 +451,8 @@ bool LayersPanel::Move(int from, int to) {
 }
 
 /// Moves Sources row `from_entry` to where row `to_entry` is: a source to
-/// another source's place, or a layer to another layer's place in the same source.
+/// another source's place, a layer to another layer's place in the same source,
+/// or a rule to another rule's place in the same layer.
 bool LayersPanel::MoveSourceRow(int from_entry, int to_entry) {
   const int n = static_cast<int>(entries_.size());
   if (from_entry < 0 || from_entry >= n || to_entry < 0 || to_entry >= n || from_entry == to_entry)
@@ -318,9 +462,17 @@ bool LayersPanel::MoveSourceRow(int from_entry, int to_entry) {
   std::string error;
   if (from.layer < 0) {
     if (to.source == from.source) return false;
-    selected_ = {SourceKey(from.source), -1};
+    selected_ = {SourceKey(from.source)};
     error = host_.MoveSource(from.source, to.source);
+  } else if (from.rule >= 0) {
+    if (to.layer != from.layer || to.rule < 0) {
+      error_bell();
+      return false;
+    }
+    selected_ = {SourceKey(from.source), from.index, to.rule};
+    error = host_.MoveRule(from.layer, from.rule, to.rule);
   } else {
+    if (to.layer == from.layer) return false;
     if (to.layer < 0 || to.source != from.source) {
       error_bell();
       return false;
@@ -339,10 +491,20 @@ bool LayersPanel::MoveSelectedSourceRow(int delta) {
   const int index = row->get_index();
   if (index < 0 || index >= static_cast<int>(entries_.size())) return false;
   const Entry e = entries_[index];
+  if (e.sub >= 0) return false;
+  if (e.rule >= 0) {
+    const int to = e.rule + delta;
+    if (to < 0 || to >= host_.RuleCount(e.layer)) return false;
+    selected_ = {SourceKey(e.source), e.index, to};
+    const std::string error = host_.MoveRule(e.layer, e.rule, to);
+    if (!error.empty()) error_bell();
+    Reload();
+    return error.empty();
+  }
   if (e.layer < 0) {
     const int to = e.source + delta;
     if (to < 0 || to >= host_.SourceCount()) return false;
-    selected_ = {SourceKey(e.source), -1};
+    selected_ = {SourceKey(e.source)};
     const std::string error = host_.MoveSource(e.source, to);
     if (!error.empty()) error_bell();
     Reload();
@@ -363,15 +525,20 @@ void LayersPanel::ShowMenuAt(int index, double x, double y) {
   const Entry e = entries_[index];
   // The menu's commands act on the current layer, so the row is made current first.
   if (e.layer < 0) host_.SelectSource(e.source);
+  else if (e.rule >= 0) host_.SelectRule(e.layer, e.rule);
   else host_.SelectLayer(e.layer);
 
-  const bool source = e.layer < 0;
-  const int count = source ? host_.SourceMenuEntryCount() : host_.LayerMenuEntryCount();
+  const bool source = e.layer < 0, rule = e.rule >= 0;
+  const int count = rule     ? host_.RuleMenuEntryCount()
+                    : source ? host_.SourceMenuEntryCount()
+                             : host_.LayerMenuEntryCount();
   auto model = Gio::Menu::create();
   auto section = Gio::Menu::create();
   menu_actions_ = Gio::SimpleActionGroup::create();
   for (int i = 0; i < count; ++i) {
-    const fv::desk::HostMenuEntry m = source ? host_.SourceMenuEntryAt(i) : host_.LayerMenuEntryAt(i);
+    const fv::desk::HostMenuEntry m = rule     ? host_.RuleMenuEntryAt(i)
+                                      : source ? host_.SourceMenuEntryAt(i)
+                                               : host_.LayerMenuEntryAt(i);
     if (m.kind == fv::desk::kMenuSeparator) {
       if (section->get_n_items() > 0) model->append_section(section);
       section = Gio::Menu::create();
@@ -401,10 +568,12 @@ void LayersPanel::UpdateButtons() {
     bool up = false, down = false;
     if (index >= 0 && index < static_cast<int>(entries_.size())) {
       const Entry& e = entries_[index];
-      const int place = e.layer < 0 ? e.source : e.index;
-      const int count = e.layer < 0 ? host_.SourceCount() : host_.SourceLayerCount(e.source);
-      up = place > 0;
-      down = place + 1 < count;
+      const int place = e.layer < 0 ? e.source : e.rule >= 0 ? e.rule : e.index;
+      const int count = e.layer < 0    ? host_.SourceCount()
+                        : e.rule >= 0 ? host_.RuleCount(e.layer)
+                                      : host_.SourceLayerCount(e.source);
+      up = e.sub < 0 && place > 0;
+      down = e.sub < 0 && place + 1 < count;
     }
     up_.set_sensitive(up);
     down_.set_sensitive(down);
@@ -435,10 +604,15 @@ void LayersPanel::OnSourceSelected() {
   const int index = selected->get_index();
   if (index < 0 || index >= static_cast<int>(entries_.size())) return;
   const Entry e = entries_[index];
-  selected_ = {SourceKey(e.source), e.layer < 0 ? -1 : e.index};
-  if (e.layer >= 0 ? host_.LayerCurrent(e.layer) : host_.SourceCurrent(e.source)) return;
-  if (e.layer >= 0) host_.SelectLayer(e.layer);
-  else host_.SelectSource(e.source);
+  selected_ = {SourceKey(e.source), e.index, e.rule, e.sub >= 0 ? e.key : std::string()};
+  if (e.layer < 0) {
+    if (host_.SourceCurrent(e.source)) return;
+    host_.SelectSource(e.source);
+  } else {
+    if (host_.LayerCurrent(e.layer) && host_.CurrentRule() == e.rule) return;
+    if (e.rule >= 0) host_.SelectRule(e.layer, e.rule);
+    else host_.SelectLayer(e.layer);
+  }
   Glib::signal_idle().connect_once(sigc::mem_fun(*this, &LayersPanel::Reload));
 }
 

@@ -5,7 +5,7 @@
 
 /// packages_test.cpp — overlay packages in the shown map window: the shipped
 /// ones load, a package's SVG art reaches the toolbar and the layers panel,
-/// and keys pressed on the map reach a package's editor. Needs a display
+/// the coverage package's sublayer tree is listed and hides its tiles, and keys pressed on the map reach a package's editor. Needs a display
 /// (run under xvfb-run).
 
 #include <gtest/gtest.h>
@@ -143,6 +143,154 @@ TEST_F(PackagesTest, PackageArtReachesTheToolbarAndTheLayersPanel) {
   window_->SetLayersShown(false);
 }
 
+/// The map coverage layer over a catalog of the sample GeoTIFF and DTED files.
+class CoverageTreeTest : public PackagesTest {
+ protected:
+  void SetUp() override {
+    PackagesTest::SetUp();
+    if (IsSkipped() || HasFatalFailure()) return;
+    fv::desk::PythonBridge* bridge = nullptr;
+    if (!fv::desk::LoadPythonBridge(&bridge).ok()) GTEST_SKIP() << "no Python bridge";
+    const char* env = std::getenv("FVW_TESTDATA_DIR");
+    const fs::path data = fs::absolute(env ? env : "");
+    if (!fs::is_directory(data / "geotiff") || !fs::is_directory(data / "dted"))
+      GTEST_SKIP() << "FVW_TESTDATA_DIR has no sample data";
+    // Map Data Sources asks where to save the new catalog.
+    host().SetRequestHandler(
+        [](void* context) {
+          auto& t = *static_cast<CoverageTreeTest*>(context);
+          t.host().AnswerPath(t.scratch_.Path("coverage.sqlite"));
+          t.host().AnswerIndex(0);
+        },
+        this);
+    window_->Execute("map.sources");
+    host().SetRequestHandler(nullptr, nullptr);
+    ASSERT_EQ(host().AddScanRoot((data / "geotiff").string()), "");
+    ASSERT_EQ(host().AddScanRoot((data / "dted").string()), "");
+    ASSERT_EQ(host().GenerateCoverage(), "");
+    ASSERT_TRUE(SpinUntil([&] { return !host().JobActive(); }, 120));
+    window_->Execute("overlay.toggle.peregrine.coverage.overlay");
+    window_->Execute("overlay.layers");
+    ASSERT_TRUE(SpinUntil([&] { return panel().get_visible(); }));
+    panel().ShowView("sources");
+    ASSERT_TRUE(SpinUntil([&] { return Find("GeoTIFF") >= 0 || Find("Raster") >= 0; }));
+  }
+
+  LayersPanel& panel() { return window_->layers_panel(); }
+
+  /// The Sources row of the sublayer labelled `label`; -1 when it is not listed.
+  int Find(const std::string& label) {
+    for (int i = 0; panel().sources_list().get_row_at_index(i); ++i) {
+      const int sub = panel().SublayerEntry(i);
+      if (sub >= 0 && host().SublayerLabel(panel().SourceEntry(i).second, sub) == label) return i;
+    }
+    return -1;
+  }
+
+  /// 0 off, 1 mixed, 2 on, as the row's check box shows it.
+  int BoxState(int index) {
+    Gtk::CheckButton* box = Box(index);
+    return box == nullptr ? -1 : box->get_inconsistent() ? 1 : box->get_active() ? 2 : 0;
+  }
+
+  void ClickBox(int index) {
+    ASSERT_NE(Box(index), nullptr);
+    Box(index)->set_active(!Box(index)->get_active());
+    Drain();
+  }
+
+  Gtk::CheckButton* Box(int index) {
+    Gtk::ListBoxRow* row = panel().sources_list().get_row_at_index(index);
+    std::vector<Gtk::CheckButton*> boxes;
+    if (row) Collect(static_cast<Gtk::Widget&>(*row), &boxes);
+    return boxes.empty() ? nullptr : boxes.front();
+  }
+
+  int RowCount() {
+    int n = 0;
+    while (panel().sources_list().get_row_at_index(n)) ++n;
+    return n;
+  }
+};
+
+TEST_F(CoverageTreeTest, CheckBoxesFollowTheTree) {
+  // Raster has one product here, so its series are listed directly under it.
+  const int raster = Find("Raster");
+  ASSERT_GE(raster, 0);
+  const int layer = panel().SourceEntry(raster).second;
+  EXPECT_EQ(host().SublayerCount(layer) + 2, RowCount()) << "source, layer, then the whole tree";
+  ASSERT_EQ(host().SublayerDepth(layer, panel().SublayerEntry(raster + 2)), 1) << "two GeoTIFF series";
+  EXPECT_EQ(BoxState(raster), 2);
+
+  // One series off makes its map type mixed; clicking the mixed box shows both.
+  ClickBox(raster + 1);
+  EXPECT_EQ(BoxState(raster + 1), 0);
+  EXPECT_EQ(BoxState(raster), 1);
+  ClickBox(raster);
+  EXPECT_EQ(BoxState(raster + 1), 2);
+  EXPECT_EQ(BoxState(raster), 2);
+  ClickBox(raster);
+  EXPECT_EQ(BoxState(raster), 0);
+  EXPECT_EQ(BoxState(raster + 2), 0);
+}
+
+TEST_F(CoverageTreeTest, HidingASeriesTakesItsTilesOffTheMap) {
+  window_->GoTo(32.5814, -80.1416, 6714);
+  host().WaitForRender();
+  const double x = window_->canvas().get_width() / 2.0, y = window_->canvas().get_height() / 2.0;
+  auto tip_names_a_tiff = [&] {
+    host().Hover(x + 1, y);
+    host().Hover(x, y);
+    return host().HoverToolTip().find("22620e2710n") != std::string::npos;
+  };
+  EXPECT_TRUE(SpinUntil(tip_names_a_tiff)) << host().HoverToolTip();
+  ClickBox(Find("Raster"));
+  EXPECT_TRUE(SpinUntil([&] { return !tip_names_a_tiff(); })) << host().HoverToolTip();
+}
+
+TEST_F(CoverageTreeTest, CollapseAndSelectionSurviveAReload) {
+  const int raster = Find("Raster");
+  const int rows = RowCount();
+  Gtk::ListBox& list = panel().sources_list();
+  list.select_row(*list.get_row_at_index(raster + 1));
+  Drain();
+  EXPECT_TRUE(host().LayerCurrent(panel().SourceEntry(raster).second));
+  EXPECT_FALSE(panel().up_button().get_sensitive());
+  EXPECT_FALSE(panel().down_button().get_sensitive());
+  EXPECT_FALSE(panel().MoveSelectedSourceRow(+1));
+  panel().Reload();
+  ASSERT_NE(list.get_selected_row(), nullptr);
+  EXPECT_EQ(list.get_selected_row()->get_index(), raster + 1);
+
+  // Folding a map type selects it when the selection was inside.
+  panel().SetRowExpanded(raster, false);
+  EXPECT_EQ(RowCount(), rows - 2);
+  panel().Reload();
+  EXPECT_EQ(RowCount(), rows - 2);
+  EXPECT_EQ(list.get_selected_row()->get_index(), raster);
+  panel().SetRowExpanded(raster, true);
+  EXPECT_EQ(RowCount(), rows);
+
+  // The menu is the layer's.
+  panel().ShowMenuAt(raster + 1, 10, 10);
+  EXPECT_TRUE(host().IsEnabled("layers.properties"));
+  ASSERT_TRUE(panel().menu().get_menu_model());
+  EXPECT_GT(panel().menu().get_menu_model()->get_n_items(), 0);
+  panel().menu().popdown();
+}
+
+TEST_F(CoverageTreeTest, ScrollPositionSurvivesAReload) {
+  window_->set_default_size(900, 260);
+  auto scroll = panel().sources_scroll().get_vadjustment();
+  if (!SpinUntil([&] { return scroll->get_upper() - scroll->get_page_size() > 30; }, 3))
+    GTEST_SKIP() << "the tree fits the panel";
+  scroll->set_value(30);
+  Drain();
+  ClickBox(RowCount() - 1);
+  SpinUntil([] { return false; }, 0.3);
+  EXPECT_EQ(scroll->get_value(), 30);
+}
+
 TEST_F(PackagesTest, ReturnAndEscapeReachAPackageEditor) {
   fv::desk::PythonBridge* bridge = nullptr;
   if (!fv::desk::LoadPythonBridge(&bridge).ok()) GTEST_SKIP() << "no Python bridge";
@@ -165,11 +313,13 @@ TEST_F(PackagesTest, ReturnAndEscapeReachAPackageEditor) {
   ASSERT_TRUE(host().IsEnabled("edit.undo"));
   EXPECT_EQ(host().Execute("edit.undo"), "");
 
-  // Escape drops the path being drawn.
-  Drain();
-  path = dynamic_cast<Gtk::ToggleButton*>(ToolbarButton("Path"));
-  ASSERT_NE(path, nullptr);
-  if (!path->get_active()) ASSERT_TRUE(path->activate_action(path->get_action_name()));
+  // Escape drops the path being drawn. Return disarmed the tool, which the
+  // button shows from the next frame.
+  ASSERT_TRUE(SpinUntil([&] {
+    path = dynamic_cast<Gtk::ToggleButton*>(ToolbarButton("Path"));
+    return path != nullptr && !path->get_active();
+  }));
+  ASSERT_TRUE(path->activate_action(path->get_action_name()));
   if (!MapMenuOffers("Finish Measurement", x, y)) {
     Click(x - 80, y);
     Click(x, y - 60);

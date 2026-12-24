@@ -76,8 +76,8 @@ if(NOT FVW_IOS)
       FV_ROUTE_CITY_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-city.json"
       # What the layer tests build their packs with, as fv_pack_test does.
       FV_PIPPIN_INI_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/pippin.ini"
-      FV_PACK_FONT="${CMAKE_CURRENT_SOURCE_DIR}/fonts/DejaVuSans.ttf"
-      FV_PACK_FONT_LICENCE="${CMAKE_CURRENT_SOURCE_DIR}/fonts/LICENSE_DEJAVU"
+      FV_PACK_FONT="${FV_PACK_FONT_DIR}/DejaVuSans.ttf"
+      FV_PACK_FONT_LICENCE="${FV_PACK_FONT_DIR}/LICENSE_DEJAVU"
       # The staged pack, so the test reads every `.fvpoints` stage_data.py
       # WROTE rather than one it built itself. That is the only check anywhere
       # that the Python schema in the staging script and the C++ reader still

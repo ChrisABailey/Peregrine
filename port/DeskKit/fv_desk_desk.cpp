@@ -1522,6 +1522,19 @@ Status Desk::GenerateCoverage() {
   return Status::Ok();
 }
 
+Status Desk::RescanIfEmptied() {
+  if (!catalog_ || !IsCatalogFile(catalog_path_)) return Status::Ok();
+  std::vector<DataSourceRow> sources;
+  Status s = catalog_->DataSources(&sources);
+  if (!s.ok() || sources.empty()) return s;
+  std::vector<std::string> covered;
+  s = catalog_->CoveredFormats(&covered);
+  if (!s.ok() || !covered.empty()) return s;
+  s = GenerateCoverage();
+  if (s.ok()) rescan_view_ = view_->View();
+  return s;
+}
+
 void Desk::CancelCatalogBuild() {
   if (build_) build_->Cancel();
   if (enc_import_) enc_import_->Cancel();
@@ -1915,8 +1928,16 @@ bool Desk::PollCatalogBuild() {
   // The build thread logged these as they happened.
   for (const std::string& e : build_->Errors()) warnings_.push_back("catalog build: " + e);
   build_.reset();
+  bool moved = false;
+  if (rescan_view_) {
+    const view::Viewport& now = view_->View();
+    moved = now.Center().lat != rescan_view_->Center().lat ||
+            now.Center().lon != rescan_view_->Center().lon ||
+            now.ScaleDenom() != rescan_view_->ScaleDenom();
+    rescan_view_.reset();
+  }
   CatalogChanged();
-  if (!build_had_data_ && CurrentGroup() != nullptr) Recenter();
+  if (!build_had_data_ && !moved && CurrentGroup() != nullptr) Recenter();
   FV_LOG_INFO(summary);
   shell_.ShowNotice(summary);
   if (!cancelled && catalog_ && IsCatalogFile(catalog_path_)) {

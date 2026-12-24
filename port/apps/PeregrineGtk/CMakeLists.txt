@@ -66,9 +66,16 @@ file(RELATIVE_PATH _peregrine_bridge_from_build
 # The app data as installed under share/peregrine, as links into the source tree, so a
 # build-tree binary finds its datum tables, style sheets and base map too.
 set(PEREGRINE_APP_DATA ${CMAKE_BINARY_DIR}/app-data)
-file(MAKE_DIRECTORY ${PEREGRINE_APP_DATA}/basemap)
+file(MAKE_DIRECTORY ${PEREGRINE_APP_DATA}/basemap ${PEREGRINE_APP_DATA}/pack-builder)
 file(CREATE_LINK ${CMAKE_SOURCE_DIR}/fvw_core/PdfLib/sdk/lib ${PEREGRINE_APP_DATA}/geotrans SYMBOLIC)
 file(CREATE_LINK ${CMAKE_SOURCE_DIR}/port/Osm/styles ${PEREGRINE_APP_DATA}/osm-styles SYMBOLIC)
+# What an OpenStreetMap tile build gives tilemaker.
+set(PEREGRINE_TILE_FILES ${CMAKE_SOURCE_DIR}/port/Osm/config-peregrine.json
+  ${CMAKE_SOURCE_DIR}/port/Osm/process-peregrine.lua)
+foreach(_file ${PEREGRINE_TILE_FILES})
+  get_filename_component(_name ${_file} NAME)
+  file(CREATE_LINK ${_file} ${PEREGRINE_APP_DATA}/pack-builder/${_name} SYMBOLIC)
+endforeach()
 set(PEREGRINE_BASEMAP ${CMAKE_SOURCE_DIR}/testdata/tiros3)
 if(EXISTS ${PEREGRINE_BASEMAP})
   file(CREATE_LINK ${PEREGRINE_BASEMAP} ${PEREGRINE_APP_DATA}/basemap/tiros3 SYMBOLIC)
@@ -111,6 +118,8 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/fvw_core/PdfLib/sdk/lib/
   DESTINATION ${PEREGRINE_GTK_DATADIR}/geotrans COMPONENT peregrine)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/port/Osm/styles/
   DESTINATION ${PEREGRINE_GTK_DATADIR}/osm-styles COMPONENT peregrine)
+install(FILES ${PEREGRINE_TILE_FILES}
+  DESTINATION ${PEREGRINE_GTK_DATADIR}/pack-builder COMPONENT peregrine)
 # The base map of the catalog the first launch makes: the whole-world levels alone.
 foreach(_level 16km 8km)
   if(EXISTS ${PEREGRINE_BASEMAP}/topobath/${_level})
@@ -140,7 +149,7 @@ if(FVW_BUILD_TESTS)
   if(XVFB_RUN)
     # The dialog tests show windows, so the whole binary runs under its own Xvfb.
     add_executable(peregrine_gtk_dialogs_test test/dialogs_test.cpp test/feature_windows_test.cpp
-      test/packages_test.cpp test/web_layers_test.cpp test/ownship_test.cpp ${PEREGRINE_GTK_WINDOWS})
+      test/packages_test.cpp test/web_layers_test.cpp test/ownship_test.cpp test/osm_tiles_test.cpp ${PEREGRINE_GTK_WINDOWS})
     target_include_directories(peregrine_gtk_dialogs_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(peregrine_gtk_dialogs_test PRIVATE
       FV_FEATURE_RIVERS="${CMAKE_SOURCE_DIR}/port/fvkit/test/data/charleston-rivers.geojson"
@@ -149,7 +158,7 @@ if(FVW_BUILD_TESTS)
       FV_ANALYSIS_PGPKG="${CMAKE_BINARY_DIR}/port/sdk/examples/analysis-py/com.example.analysis.pgpkg")
     target_link_libraries(peregrine_gtk_dialogs_test PRIVATE
       peregrine_core PkgConfig::GTKMM4 GTest::gtest_main)
-    add_dependencies(peregrine_gtk_dialogs_test osm_overlay_package rangerings_pgpkg analysis_pgpkg)
+    add_dependencies(peregrine_gtk_dialogs_test osm_overlay_package coverage_overlay_package rangerings_pgpkg analysis_pgpkg)
     if(TARGET peregrine_python)
       add_dependencies(peregrine_gtk_dialogs_test peregrine_python)
     endif()

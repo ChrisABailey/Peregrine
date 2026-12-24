@@ -78,6 +78,8 @@ class MapWindow : public Gtk::ApplicationWindow {
   /// Shows or hides the layers panel, tells the core (the toolbar toggle's
   /// checked state) and remembers the choice for the next launch.
   void SetLayersShown(bool shown);
+  /// Finishes the map and the status line, for `WriteSnapshot` a frame later.
+  void PrepareSnapshot();
   /// The divider between the map and the layers panel.
   Gtk::Paned& split() { return split_; }
   /// The dialogs the core opened, or null before the first time each is
@@ -95,6 +97,11 @@ class MapWindow : public Gtk::ApplicationWindow {
   OptionsWindow* options_window(int kind) { return options_.at(static_cast<size_t>(kind)).get(); }
   /// The progress dialog of a running job, or null.
   JobDialog* job_dialog() { return job_dialog_.get(); }
+  /// The status bar's progress of an OpenStreetMap tile build: a bar, what is
+  /// being built, and Cancel. Hidden while none runs.
+  Gtk::Box& job_row() { return job_row_; }
+  Gtk::Label& job_label() { return job_label_; }
+  Gtk::Button& job_cancel() { return job_cancel_; }
   /// Renders the current view and writes the window's content (map and
   /// status bar) to `path` as a PNG, then prints the status line to stderr.
   /// Returns the error message, or "".
@@ -102,9 +109,11 @@ class MapWindow : public Gtk::ApplicationWindow {
 
  private:
   void Handle(const fv::desk::HostTick& tick);
+  void AnswerRuleRequests(const fv::desk::HostTick& tick);
   void CatalogDidChange();
   void UpdateTitle();
   void UpdateJob();
+  void SetUpJobRow();
   void AnswerRequest();
   bool OnCloseRequest();
   void PresentError(const std::string& message, const std::string& detail);
@@ -132,6 +141,10 @@ class MapWindow : public Gtk::ApplicationWindow {
   Gtk::Box status_centre_{Gtk::Orientation::HORIZONTAL, 16};
   Gtk::Box status_right_{Gtk::Orientation::HORIZONTAL, 16};
   Gtk::Label feedback_label_;
+  Gtk::Box job_row_{Gtk::Orientation::HORIZONTAL, 6};
+  Gtk::ProgressBar job_bar_;
+  Gtk::Label job_label_;
+  Gtk::Button job_cancel_{"Cancel"};
   Gtk::Label scale_label_;
   Gtk::Label product_label_;
   Gtk::Label position_label_;

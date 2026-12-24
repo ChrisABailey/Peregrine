@@ -29,14 +29,36 @@ target_link_libraries(fv_pack PUBLIC fv_compat fv_fvkit fv_routing PRIVATE fv_js
 target_compile_features(fv_pack PUBLIC cxx_std_17)
 
 set(FV_PIPPIN_DIR "${CMAKE_SOURCE_DIR}/port/apps/Pippin")
+# The label font and its licence. The staged copies are git-ignored, so a clone takes the
+# system's, under the names a pack uses.
+set(FV_PACK_FONT_DIR "${FV_PIPPIN_DIR}/fonts")
+if(NOT EXISTS "${FV_PACK_FONT_DIR}/DejaVuSans.ttf" OR NOT EXISTS "${FV_PACK_FONT_DIR}/LICENSE_DEJAVU")
+  find_file(FV_SYSTEM_DEJAVU_FONT DejaVuSans.ttf
+    PATHS /usr/share/fonts/truetype/dejavu /usr/share/fonts/dejavu-sans-fonts
+      /usr/share/fonts/TTF /usr/share/fonts/dejavu
+    NO_DEFAULT_PATH)
+  find_file(FV_SYSTEM_DEJAVU_LICENCE NAMES copyright LICENSE
+    PATHS /usr/share/doc/fonts-dejavu-core /usr/share/licenses/dejavu-sans-fonts
+      /usr/share/licenses/ttf-dejavu
+    NO_DEFAULT_PATH)
+  if(FV_SYSTEM_DEJAVU_FONT AND FV_SYSTEM_DEJAVU_LICENCE)
+    set(FV_PACK_FONT_DIR "${CMAKE_CURRENT_BINARY_DIR}/fonts")
+    configure_file("${FV_SYSTEM_DEJAVU_FONT}" "${FV_PACK_FONT_DIR}/DejaVuSans.ttf" COPYONLY)
+    configure_file("${FV_SYSTEM_DEJAVU_LICENCE}" "${FV_PACK_FONT_DIR}/LICENSE_DEJAVU" COPYONLY)
+  else()
+    message(STATUS "PackBuilder: no DejaVu Sans font; the pack build tests will fail")
+  endif()
+endif()
+# Pippin's tests build packs with the same font.
+set(FV_PACK_FONT_DIR "${FV_PACK_FONT_DIR}" PARENT_SCOPE)
 set(FV_PACK_REPO_DEFAULTS
   FV_PIPPIN_INI_TEMPLATE="${FV_PIPPIN_DIR}/pippin.ini"
   FV_PIPPIN_INI_SCHEMA="${FV_PIPPIN_DIR}/pippin-ini.schema.json"
   FV_ROUTE_RULES_FILE="${CMAKE_SOURCE_DIR}/port/Routing/rules/bike-weights-city.json"
   FV_PACK_STYLE_LIGHT="${CMAKE_SOURCE_DIR}/port/Osm/styles/osm-bike-style.json"
   FV_PACK_STYLE_DARK="${CMAKE_SOURCE_DIR}/port/Osm/styles/osm-bike-style-dark.json"
-  FV_PACK_FONT="${FV_PIPPIN_DIR}/fonts/DejaVuSans.ttf"
-  FV_PACK_FONT_LICENCE="${FV_PIPPIN_DIR}/fonts/LICENSE_DEJAVU"
+  FV_PACK_FONT="${FV_PACK_FONT_DIR}/DejaVuSans.ttf"
+  FV_PACK_FONT_LICENCE="${FV_PACK_FONT_DIR}/LICENSE_DEJAVU"
   FV_PACK_PALETTE_DIR="${CMAKE_SOURCE_DIR}/testdata/GeoSymbol/makiPng"
   FV_TILEMAKER_CONFIG="${CMAKE_SOURCE_DIR}/port/Osm/config-peregrine.json"
   FV_TILEMAKER_PROCESS="${CMAKE_SOURCE_DIR}/port/Osm/process-peregrine.lua")

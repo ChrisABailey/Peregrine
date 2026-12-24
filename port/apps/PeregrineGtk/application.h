@@ -38,6 +38,7 @@ class Application : public Gtk::Application {
 
   fv::desk::LaunchOptions options_;
   std::unique_ptr<MapWindow> window_;
+  bool shot_prepared_ = false;
   int exit_status_ = 0;
 
  public:

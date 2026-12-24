@@ -24,6 +24,24 @@ TEST(UserSettings, MissingFileIsAnEmptyStore) {
   EXPECT_FALSE(u.dirty());
 }
 
+TEST(UserSettings, ARenamedShippedFileIsFollowedOnlyWhenTheOldOneIsGone) {
+  Scratch dir;
+  const auto touch = [&](const char* name) { std::ofstream(dir.Path(name)) << "{}"; };
+  UserSettings u;
+  u.Set("osm.style", dir.Path("peregrine-osm.json"));
+  u.Set("osm.style_dark", dir.Path("mine.json"));
+  u.Set("routing.rules", dir.Path("route-weights-city.json"));
+  // Neither name is there: the setting stays, so the error names what was chosen.
+  EXPECT_EQ(fv::desk::FollowRenamedDataFiles(u), 0);
+  touch("osm-bike-style.json");
+  touch("route-weights-city.json");
+  touch("bike-weights-city.json");
+  EXPECT_EQ(fv::desk::FollowRenamedDataFiles(u), 1);
+  EXPECT_EQ(u.Get("osm.style"), dir.Path("osm-bike-style.json"));
+  EXPECT_EQ(u.Get("osm.style_dark"), dir.Path("mine.json"));
+  EXPECT_EQ(u.Get("routing.rules"), dir.Path("route-weights-city.json"));
+}
+
 TEST(UserSettings, SaveAndLoadRoundTrip) {
   Scratch dir;
   const std::string path = dir.Path("deep/er/user-settings.json");

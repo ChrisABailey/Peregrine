@@ -121,7 +121,13 @@ TEST_F(FeatureWindowsTest, SourcesViewGroupsLayersUnderTheirFile) {
   layers.ShowView("sources");
   ASSERT_GE(host().SourceCount(), 1);
   EXPECT_EQ(host().SourceName(0), "rivers.geojson");
-  const int rows = 2 * host().SourceCount();  // every source here has one layer, all expanded
+  // Every source here has one layer, whose rules are under it; all are expanded.
+  int rows = 0;
+  for (int i = 0; i < host().SourceCount(); ++i) {
+    ASSERT_EQ(host().SourceLayerCount(i), 1);
+    const int layer = host().SourceLayerRow(i, 0);
+    rows += 2 + host().RuleCount(layer) + host().SublayerCount(layer);
+  }
   EXPECT_NE(layers.sources_list().get_row_at_index(rows - 1), nullptr);
   EXPECT_EQ(layers.sources_list().get_row_at_index(rows), nullptr);
   EXPECT_EQ(layers.SourceEntry(0), std::make_pair(0, -1));
@@ -153,6 +159,57 @@ TEST_F(FeatureWindowsTest, SourcesViewGroupsLayersUnderTheirFile) {
   EXPECT_EQ(sheet.get_title(), "Layer Properties — Charleston rivers");
   EXPECT_NE(sheet.grid().get_child_at(1, 1), nullptr);
   layers.menu().popdown();
+}
+
+TEST_F(FeatureWindowsTest, SourcesViewListsAndMovesALayersRules) {
+  window().Execute("overlay.layers");
+  LayersPanel& layers = window().layers_panel();
+  ASSERT_TRUE(SpinUntil([&] { return layers.get_visible(); }));
+  layers.ShowView("sources");
+  ASSERT_TRUE(SpinUntil([&] { return host().SourceCount() > 0; }));
+  const int layer = host().SourceLayerRow(0, 0);
+  ASSERT_EQ(host().AddRule(layer, "Marks", "circle"), "");
+  layers.Reload();
+  const int rules = host().RuleCount(layer);
+  ASSERT_GE(rules, 2);
+  for (int r = 0; r < rules; ++r) {
+    EXPECT_EQ(layers.RuleEntry(2 + r), r);
+    EXPECT_EQ(layers.SourceEntry(2 + r), std::make_pair(0, layer));
+  }
+  EXPECT_EQ(layers.RuleEntry(1), -1);
+
+  // Selecting a rule makes it current; Move Down swaps it with the next.
+  layers.sources_list().select_row(*layers.sources_list().get_row_at_index(2));
+  EXPECT_EQ(host().CurrentRule(), 0);
+  Drain();
+  EXPECT_FALSE(layers.up_button().get_sensitive());
+  ASSERT_TRUE(layers.down_button().get_sensitive());
+  const std::string first = host().RuleName(layer, 0);
+  EXPECT_TRUE(layers.MoveSelectedSourceRow(+1));
+  EXPECT_EQ(host().RuleName(layer, 1), first);
+  ASSERT_NE(layers.sources_list().get_selected_row(), nullptr);
+  EXPECT_EQ(layers.sources_list().get_selected_row()->get_index(), 3);
+
+  // Its check box hides it alone.
+  auto* box = dynamic_cast<Gtk::Box*>(layers.sources_list().get_row_at_index(3)->get_child());
+  ASSERT_NE(box, nullptr);
+  auto* visible = dynamic_cast<Gtk::CheckButton*>(box->get_first_child());
+  ASSERT_NE(visible, nullptr);
+  visible->set_active(!host().RuleShown(layer, 1));
+  EXPECT_FALSE(host().RuleShown(layer, 1));
+  EXPECT_TRUE(host().LayerVisible(layer));
+  Drain();
+
+  // The menu is the rule's; Duplicate acts on it.
+  layers.ShowMenuAt(3, 10, 10);
+  EXPECT_TRUE(layers.activate_action("ctx.layers.rule.duplicate"));
+  EXPECT_TRUE(SpinUntil([&] { return host().RuleCount(layer) == rules + 1; }));
+  layers.menu().popdown();
+
+  // Collapsing the layer takes its rules away and selects the layer.
+  layers.SetRowExpanded(1, false);
+  EXPECT_EQ(layers.RuleEntry(2), -1);
+  EXPECT_EQ(layers.sources_list().get_selected_row()->get_index(), 1);
 }
 
 TEST_F(FeatureWindowsTest, TableFiltersSelectsAndOpensTheForm) {

@@ -93,9 +93,11 @@ Layer Fields) and adds the Feature Layer menu.
 | `peregrine_gtk_test` (gtest) | every command in DeskKit's menu bar has one menu item and one action; shortcuts map to GTK accelerators, and a bare key (an arrow) is not one; actions follow the commands' enabled and checked state; the menus rebuild when a catalog with data opens; every icon the macOS toolbar draws has a symbolic icon; GDK keys map to the core's key codes; the frame placement is a transform every GSK renderer draws |
 | `peregrine_gtk.dialogs` (gtest under its own Xvfb) | a choice dialog returns its button from a nested main loop, and closing it is the cancel; the save prompt's buttons map to the host's answers; a file request's filters reach the file dialog; Map Data Sources on `testdata/` creates the catalog, lists the folder, generates coverage behind the progress dialog and draws. On the rivers sample: the title names the file; the layers panel lists the stack and hides a layer; the Sources view groups a layer under its file, collapses, hides a source and opens the layer's Properties from its menu; the table filters, selects and opens the form, which refuses a bad value and applies a good one; Properties opens at Symbology for Layer Style…, classifies graduated, sets a label on the Labels tab and applies; at Fields for Layer Fields…, adds a field and asks before dropping one; the General tab refuses a scale range that never draws, then renames the layer and sets its range; the Display tab sets opacity and a hyperlink field and the Selection tab refuses a bad width, then applies its own colour; the Definition Query tab builds a clause, verifies it, and splits a typed expression into clauses; Style This Feature… takes the style tabs away and Layer Style… takes them back; Go To / Find lists results under group headings, steps the selection over a heading and goes to a coordinate on Enter; New Layer creates and opens a GeoPackage; the options window marks its model dirty and discards it on close; the profile window shows its message without a route; every mapped icon is in the icon theme |
 | `peregrine_gtk.dialogs`, `PackagesTest` | the shipped packages load; the C example's SVG art is on its toolbar buttons and layer row; Return finishes and Escape cancels a path in the Python example (skipped without the Python bridge); art that does not read falls back to the label |
+| `peregrine_gtk.dialogs`, `CoverageTreeTest` | the map coverage package over a catalog of the sample GeoTIFF and DTED: its tree is listed, a series off makes its map type mixed and a click shows both, a hidden series no longer answers the hover tool tip, and folding, selection and scrolling survive a reload; skips without the Python bridge |
 | `peregrine_gtk.dialogs`, `WebLayersWindowTest` | over a fake service, without the network: Add Web Layer lists the layers, adds the ticked one and remembers the service; errors show in the status line; closing stops a listing |
 | `peregrine_gtk.dialogs`, `OwnshipWindowTest` | over a GPX replay: the Ownship window's time row seeks, plays at 10× and pauses, filling it neither seeks nor sets the speed, and it is off without a replay; the Moving Map Feed dialog switches a map to NMEA over UDP and a sentence sent to its port moves the ship |
 | `peregrine_gtk.shot_empty_catalog` | `--shot` writes a PNG and the status line reports the empty catalog |
+| `peregrine_gtk.dialogs`, `OsmTilesWindowTest` | with a script standing in for tilemaker: a tile build shows in the status bar without a dialog or a taller bar, the map still moves, and Cancel leaves no file; Default empties the tile profile; applying another profile asks, Later builds nothing and Yes starts the build |
 | `peregrine_gtk.first_launch` | with empty user directories and no options, the app makes the default catalog and draws the world, and opens it again on the second launch; `installed_shot` repeats it on the installed copy |
 | `peregrine_gtk.shot_testdata` | a catalog built from `testdata/` opens at `--center` on the orthophoto, the status line names it, GEOTRANS finds its datum tables, and the PNG holds the picture; `--run overlay.toggle.peregrine.osm.overlay` draws over it |
 | `peregrine_gtk.installed_shot` | the same, from a copy installed into a scratch prefix with `MSPCCS_DATA` unset: the installed app finds the datum tables installed beside it |
@@ -117,6 +119,7 @@ app and what it reads at run time:
 | `share/peregrine/geotrans/` | the GEOTRANS datum tables (`fvw_core/PdfLib/sdk/lib`) |
 | `share/peregrine/basemap/` | the whole-world TIROS levels (`testdata/tiros3`, 16 km and 8 km), for the default catalog |
 | `share/peregrine/osm-styles/` | the OpenStreetMap style sheets (`port/Osm/styles`), for the `osm.style` option |
+| `share/peregrine/pack-builder/` | the tilemaker config and Lua profile (`port/Osm`) OpenStreetMap tiles are built with |
 | `share/doc/peregrine/` | the licence files |
 
 The app finds this data relative to its own executable, so an install under any
@@ -205,7 +208,11 @@ calls (`MapCanvas::SetHeld`) and keeps painting the last frame.
 - Save, revert and list questions use `ChoiceDialog`, a modal window with the
   macOS app's wording. Escape and the close button are Cancel.
 - A catalog build shows `JobDialog`, a modal progress dialog with Cancel,
-  while `JobActive()`.
+  while `JobActive()`. An OpenStreetMap tile build (`JobIsOsmTiles()`), which
+  follows Generate Coverage when an `.osm.pbf` has no current tiles, shows in
+  the status bar instead, with its own Cancel, and leaves the map usable. It
+  needs [tilemaker](https://github.com/systemed/tilemaker): on `PATH`, in
+  `$FV_TILEMAKER`, or chosen in Map ▸ Options ▸ OpenStreetMap.
 - Map ▸ Map Data Sources… opens `DataSourcesWindow`: the folders Generate
   Coverage scans, with Add…, Remove and Generate Coverage. It closes when the
   build starts and the progress dialog takes over.
@@ -225,20 +232,29 @@ a control re-reads the model after each edit.
 - **Map ▸ Options, Overlay ▸ Options, a moving map's Feed…** (`OptionsWindow`,
   one window per `HostOptionsKind`): pages in a sidebar,
   fields generated by type (check box, colour button, drop-down, path with
-  Choose…, spin button for a bounded integer, entry otherwise); Restore
-  Defaults, Cancel, Apply, OK. Closing discards what was not applied.
+  Choose…, and Default where a file ships with the app, spin button for a
+  bounded integer, entry otherwise); Restore Defaults, Cancel, Apply, OK.
+  Closing discards what was not applied. Applying another tile profile or
+  config asks whether to rebuild the OpenStreetMap tile sets now.
 - **Overlay ▸ Layers…** (`LayersPanel`): docked at the right of the map
   window behind a draggable divider; Overlay ▸ Layers… shows it, the toolbar's
   Layers toggle shows or hides it, and whether it shows is remembered in
   `$XDG_CONFIG_HOME/peregrine/shell.ini`. Two views. *Sources* lists each
   data source (a file; a built-in overlay is its own source) with its layers
-  under it, a source's check box mixed while only some layers show; Move
-  Up/Down and dragging move a source, or a layer within its source. *Layers*
+  under it, a source's check box mixed while only some layers show. Under a
+  layer come its style rules, top-drawn first, then its overlay's sublayer tree
+  (`SublayerCount`…): Overlay ▸ Map Coverage lists the catalog by map type,
+  product and scale, each row with a check box that is mixed while only some
+  rows under it show. Rows fold, and stay folded across reloads. Move Up/Down
+  and dragging move a source, a layer within its source or a rule within its
+  layer; sublayers do not move. *Layers*
   is the stack top first, any layer moving anywhere. Rows have visibility,
   icon, name and opacity; selecting one makes it current. A right click in
-  Sources selects the row and shows DeskKit's layer or source menu
-  (`LayerMenuEntryAt`, `SourceMenuEntryAt`) as a popover whose actions run
-  the commands.
+  Sources selects the row and shows DeskKit's layer, source or rule menu
+  (`LayerMenuEntryAt`, `SourceMenuEntryAt`, `RuleMenuEntryAt`) as a popover
+  whose actions run the commands; a sublayer shows its layer's menu. The rule
+  windows (add, rename, type, filter, style) are not on Linux yet, and those
+  commands say so.
 - **Properties…** (`PropertiesWindow`): one page per tab DeskKit lists. A
   source has the read-only *Source* sheet alone (a heading per section,
   values selectable). A layer adds *General* (name, description, credits and

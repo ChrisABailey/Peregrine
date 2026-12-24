@@ -59,6 +59,11 @@ class UserSettings {
   uint64_t generation_ = 0;
 };
 
+/// Repoints `osm.style`, `osm.style_dark` and `routing.rules` when the shipped
+/// file they name is gone and the same folder holds it under its present name
+/// (peregrine-osm.json is now osm-bike-style.json). Returns how many changed.
+int FollowRenamedDataFiles(UserSettings& settings);
+
 /// Where the user settings file lives: the user config directory of
 /// `fv::DefaultSettingsPaths()`, file `user-settings.json`. Empty when no
 /// home directory is known.

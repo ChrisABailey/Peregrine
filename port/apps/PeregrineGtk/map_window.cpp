@@ -20,7 +20,11 @@ namespace {
 constexpr char kCss[] =
     ".menu-bar-row { background-color: @window_bg_color; }"
     ".status-bar { background-color: @window_bg_color; border-top: 1px solid @borders;"
-    " padding: 4px 10px; }";
+    " padding: 4px 10px; }"
+    ".job-bar trough, .job-bar progress { min-width: 0; }"
+    ".job-cancel { min-height: 0; margin: -2px 0; padding: 0 8px; }"
+    ".layer-tree row { padding: 3px 8px; min-height: 22px; }"
+    ".expander { min-width: 16px; min-height: 16px; padding: 0; }";
 
 void InstallCss() {
   static bool installed = false;
@@ -96,6 +100,8 @@ MapWindow::MapWindow()
   const std::string settings_error = host_->LoadSettings(std::string());
   const std::string log_error = host_->StartLog(std::string(), kAppVersion);
   if (!log_error.empty()) std::cerr << "Peregrine: no log file: " << log_error << "\n";
+  // The shipped tilemaker profile and config, which OpenStreetMap tile builds need.
+  host_->EnablePackBuilder(std::string());
   // Overlay packages: those shipped with the app, then the user's. The version
   // is left out, which skips each package's minimum-version check.
   host_->LoadPackages(SystemPackagesDirectory(), std::string(), std::string());
@@ -125,6 +131,8 @@ MapWindow::MapWindow()
     SetUpLabel(*l);
   for (Gtk::Label* l : {&position_label_, &elevation_label_}) l->add_css_class("numeric");
   status_left_.append(feedback_label_);
+  SetUpJobRow();
+  status_left_.append(job_row_);
   status_centre_.set_halign(Gtk::Align::CENTER);
   status_centre_.append(scale_label_);
   status_centre_.append(product_label_);
@@ -176,6 +184,7 @@ MapWindow::~MapWindow() {
 /// Copies the host's status bar text and hover tool tip into the window.
 void MapWindow::RefreshStatus() {
   feedback_label_.set_text(host_->StatusFeedback());
+  feedback_label_.set_visible(!host_->StatusFeedback().empty());
   scale_label_.set_text(host_->StatusScale());
   product_label_.set_text(host_->StatusProduct());
   position_label_.set_text(host_->StatusPosition());
@@ -272,11 +281,31 @@ void MapWindow::Handle(const fv::desk::HostTick& t) {
     ShowPanel(properties_, [this] { return std::make_unique<PropertiesWindow>(*host_, *this); });
   if (t.overlay_manager_requested && host_->TakeOverlayManagerRequest())
     PresentNotice("The Overlay Manager window is not available on Linux yet.");
+  if (t.pack_builder_requested && host_->TakePackBuilderRequest())
+    PresentNotice("The Build Pippin Pack window is not available on Linux yet.");
+  AnswerRuleRequests(t);
   if (t.features_changed) FeaturesDidChange();
   if (t.new_frame || t.redraw || t.status_changed || t.catalog_changed || t.job_changed)
     menus_.Refresh();
   const std::string notice = host_->TakeNotice();
   if (!notice.empty()) PresentNotice(notice);
+}
+
+/// Takes the rule menu's requests for windows this shell does not have, and says so.
+void MapWindow::AnswerRuleRequests(const fv::desk::HostTick& t) {
+  const char* what = nullptr;
+  if (t.add_rule_requested && host_->TakeAddRuleRequest()) what = "Adding a rule";
+  if (t.rule_rename_requested && host_->TakeRuleRenameRequest()) what = "Renaming a rule";
+  if (t.rule_type_requested && host_->TakeRuleTypeRequest()) what = "Changing a rule's type";
+  if (t.rule_filter_requested && host_->TakeRuleFilterRequest()) {
+    host_->CloseRuleFilter();
+    what = "Editing a rule's filter";
+  }
+  if (t.rule_style_requested && host_->TakeRuleStyleRequest()) {
+    host_->CloseRuleStyle();
+    what = "Editing a rule's style";
+  }
+  if (what) PresentNotice(std::string(what) + " is not available on Linux yet.");
 }
 
 void MapWindow::SetLayersShown(bool shown) {
@@ -316,10 +345,38 @@ void MapWindow::AnswerRequest() {
   canvas_.SetHeld(false);
 }
 
-/// Shows, advances or dismisses the progress dialog of a catalog build.
+void MapWindow::SetUpJobRow() {
+  // The bar's own minimum width would leave no room for the text beside it.
+  job_bar_.add_css_class("job-bar");
+  job_bar_.set_size_request(80, -1);
+  job_bar_.set_valign(Gtk::Align::CENTER);
+  SetUpLabel(job_label_);
+  job_label_.add_css_class("caption");
+  // A button of the usual height would make the status bar taller.
+  job_cancel_.add_css_class("job-cancel");
+  job_cancel_.add_css_class("caption");
+  job_cancel_.set_valign(Gtk::Align::CENTER);
+  job_cancel_.set_focus_on_click(false);
+  job_cancel_.signal_clicked().connect([this] { host_->CancelJob(); });
+  job_row_.append(job_bar_);
+  job_row_.append(job_label_);
+  job_row_.append(job_cancel_);
+  job_row_.set_visible(false);
+}
+
+/// Shows, advances or dismisses the progress of a background job: a dialog for
+/// a catalog build or import, the status bar for an OpenStreetMap tile build,
+/// which can take many minutes and leaves the map usable.
 void MapWindow::UpdateJob() {
   if (data_sources_) data_sources_->Reload();
-  if (!host_->JobActive()) {
+  const bool tiles = host_->JobActive() && host_->JobIsOsmTiles();
+  job_row_.set_visible(tiles);
+  if (tiles) {
+    job_bar_.set_fraction(host_->JobFraction());
+    job_label_.set_text(host_->JobText());
+    job_label_.set_tooltip_text(host_->JobText());
+  }
+  if (tiles || !host_->JobActive()) {
     job_dialog_.reset();
     return;
   }
@@ -450,9 +507,13 @@ void MapWindow::PresentNotice(const std::string& notice) {
 
 // MARK: Snapshot
 
-std::string MapWindow::WriteSnapshot(const std::string& path) {
+void MapWindow::PrepareSnapshot() {
   canvas_.RenderNow();
   RefreshStatus();
+}
+
+std::string MapWindow::WriteSnapshot(const std::string& path) {
+  PrepareSnapshot();
   const int w = content_.get_width();
   const int h = content_.get_height();
   GtkNative* native = gtk_widget_get_native(GTK_WIDGET(gobj()));

@@ -338,8 +338,10 @@ class SWIFT_SHARED_REFERENCE(fv_desk_host_retain, fv_desk_host_release) DeskHost
 
   // MARK: Catalog and commands
 
-  /// Opens a catalog database and centres the view on its data. Returns an
-  /// empty string on success, else the error message.
+  /// Opens a catalog database and centres the view on its data. A catalog
+  /// left without coverage by a format upgrade is rescanned in the background;
+  /// a folder that cannot be reached for that is reported by `TakeNotice`.
+  /// Returns an empty string on success, else the error message.
   std::string OpenCatalog(const std::string& path);
   /// Opens the catalog a launch without one named starts with, at the last
   /// view: `LastCatalog()`, else the user's default catalog, which is created
